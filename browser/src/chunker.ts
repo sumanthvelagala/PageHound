@@ -7,11 +7,14 @@ export interface Chunk {
   page: number;
 }
 
+export const CHUNK_TOKENS = 128;
+export const CHUNK_OVERLAP = 32;
+
 export function chunkWords(
   words: string[],
   pageBoundaries: Array<[number, number]>, // [startWordIdx, pageNum]
-  tokenLimit = 128,
-  overlap = 32,
+  tokenLimit = CHUNK_TOKENS,
+  overlap = CHUNK_OVERLAP,
 ): Chunk[] {
   if (words.length === 0) return [];
 

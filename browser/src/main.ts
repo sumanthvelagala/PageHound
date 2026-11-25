@@ -1,7 +1,8 @@
 import './style.css';
 import { loadPDF, renderPage, highlightChunk } from './pdfRenderer';
 import type { PDFDocumentProxy } from './pdfRenderer';
-import { chunkWords, type Chunk } from './chunker';
+import { chunkWords, CHUNK_OVERLAP, type Chunk } from './chunker';
+import { createMcpBridge, loadPref, type BridgeStatus } from './mcpBridge';
 import { create, insertMultiple, search } from '@orama/orama';
 import { rrf } from './rrf';
 
@@ -261,24 +262,9 @@ askBtn.addEventListener('click', () => {
   runSearch(searchInput.value.trim());
 });
 
-async function runSearch(query: string) {
-  if (!query) return;
-  if (pdfs.size === 0) {
-    setHint(pendingPdfs.size > 0 ? 'Still indexing — try again in a moment.' : 'Add a PDF first.');
-    return;
-  }
-  const k = parseInt(resultCount.value, 10);
-
-  setHint('Searching…');
-
-  let queryEmb: number[];
-  try {
-    [queryEmb] = await embedTexts([query]);
-  } catch (err) {
-    console.error(err);
-    setHint('Search failed — check console for details.');
-    return;
-  }
+/** Hybrid retrieval over every indexed PDF: dense + BM25 fused with RRF. Used by the UI and by the MCP bridge. */
+async function retrieve(query: string, k: number): Promise<StoredChunk[]> {
+  const [queryEmb] = await embedTexts([query]);
 
   // gather all chunks + embeddings across pdfs
   const allChunks: StoredChunk[]  = [];
@@ -287,8 +273,7 @@ async function runSearch(query: string) {
     allChunks.push(...entry.chunks);
     allEmbs.push(...entry.embeddings);
   }
-
-  if (allChunks.length === 0) { setHint('Add a PDF first.'); return; }
+  if (allChunks.length === 0) return [];
 
   // BM25 via Orama (rebuilt each search — fast for 100s of docs)
   const db = await create({ schema: { text: 'string', idx: 'number' } });
@@ -304,7 +289,27 @@ async function runSearch(query: string) {
   const denseRank   = new Map<number, number>();
   denseRanked.forEach((idx, rank) => denseRank.set(idx, rank));
 
-  const topK = rrf(denseRank, bm25Rank, k).map(idx => allChunks[idx]);
+  return rrf(denseRank, bm25Rank, k).map(idx => allChunks[idx]);
+}
+
+async function runSearch(query: string) {
+  if (!query) return;
+  if (pdfs.size === 0) {
+    setHint(pendingPdfs.size > 0 ? 'Still indexing — try again in a moment.' : 'Add a PDF first.');
+    return;
+  }
+  const k = parseInt(resultCount.value, 10);
+
+  setHint('Searching…');
+  let topK: StoredChunk[];
+  try {
+    topK = await retrieve(query, k);
+  } catch (err) {
+    console.error(err);
+    setHint('Search failed — check console for details.');
+    return;
+  }
+  if (topK.length === 0) { setHint('Add a PDF first.'); return; }
 
   applyResults(topK);
   setHint(`${topK.length} result${topK.length !== 1 ? 's' : ''} · click any page to open`);
@@ -473,6 +478,79 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
     .register(`${import.meta.env.BASE_URL}sw.js`)
     .catch(err => console.warn('Service worker registration failed:', err));
 }
+
+// ── Claude (MCP) bridge ───────────────────────────────────────────────────────
+const claudeChip = document.getElementById('claude-chip') as HTMLButtonElement;
+
+const CHIP_LABEL: Record<BridgeStatus, string> = {
+  off:        'Connect AI Tools',
+  connecting: 'Waiting for bridge…',
+  connected:  'AI Tools connected',
+};
+
+const CHIP_TOOLTIP: Record<BridgeStatus, string> = {
+  off:        'Connect this tab to an AI agent via MCP — click for setup instructions',
+  connecting: 'Waiting for the bridge — is `node bridge/src/cli.mjs` running?',
+  connected:  'AI agent connected and can search your PDFs',
+};
+
+const mcp = createMcpBridge(
+  {
+    async search(query, k) {
+      if (pdfs.size === 0) {
+        throw new Error(pendingPdfs.size > 0
+          ? 'PDFs are still being indexed in the browser tab — try again in a moment.'
+          : 'No PDFs are loaded. Ask the user to drop PDFs into the app.');
+      }
+      const hits = await retrieve(query, k);
+      applyResults(hits);
+      setHint(`AI searched: "${query}" · ${hits.length} passages`);
+      return hits.map((c, i) => ({ rank: i + 1, file: c.pdf, page: c.page, text: c.text }));
+    },
+    list() {
+      return {
+        indexing: pendingPdfs.size,
+        documents: [...pdfs.values()].map(e => ({
+          file: e.name, pages: e.doc.numPages, passages: e.chunks.length,
+        })),
+      };
+    },
+    readPage(file, page) {
+      const entry = pdfs.get(file);
+      if (!entry) throw new Error(`No loaded PDF named "${file}". Use list_documents for exact names.`);
+      if (!Number.isInteger(page) || page < 1 || page > entry.doc.numPages) {
+        throw new Error(`"${file}" has pages 1-${entry.doc.numPages}.`);
+      }
+      // Scroll to and highlight the target page
+      const pageEl = entry.pageEls[page - 1];
+      if (pageEl) {
+        pageEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        pageEl.classList.add('claude-reading');
+        setTimeout(() => pageEl.classList.remove('claude-reading'), 2000);
+      }
+      setHint(`AI reading: ${file} p.${page}`);
+      // Stitch overlapping chunks that start on this page
+      let text = '';
+      for (const c of entry.chunks) {
+        if (c.page !== page) continue;
+        text += (text ? ' ' : '') + (text ? c.text.split(' ').slice(CHUNK_OVERLAP).join(' ') : c.text);
+      }
+      if (!text) throw new Error(`No indexed text starts on page ${page} (blank or image-only page?).`);
+      return { file, page, note: 'Text starting on this page; the last lines may run into the next page.', text };
+    },
+  },
+  status => {
+    claudeChip.dataset['status'] = status;
+    claudeChip.textContent = CHIP_LABEL[status];
+    claudeChip.title = CHIP_TOOLTIP[status];
+    if (status === 'off') {
+      clearResults();
+    }
+  },
+);
+claudeChip.addEventListener('click', () => (mcp.enabled ? mcp.disable() : mcp.enable()));
+claudeChip.title = CHIP_TOOLTIP.off;
+if (loadPref()) mcp.enable();
 
 // ── about modal ───────────────────────────────────────────────────────────────
 aboutBtn.addEventListener('click', () => modalBackdrop.removeAttribute('hidden'));
