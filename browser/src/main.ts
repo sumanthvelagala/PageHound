@@ -3,6 +3,18 @@ import { loadPDF, renderPage, highlightChunk } from './pdfRenderer';
 import type { PDFDocumentProxy } from './pdfRenderer';
 import { chunkWords, CHUNK_OVERLAP, type Chunk } from './chunker';
 import { createMcpBridge, loadPref, type BridgeStatus } from './mcpBridge';
+import {
+  dbSaveDocument, dbDeleteDocument, dbLoadAllDocuments,
+  dbSaveMemory, dbSoftDeleteMemory, dbUpdateMemory, dbLoadAllMemories,
+  dbSaveSnapshot, dbGetDeletedMemories, dbRestoreDeletedMemory, dbGetMemoryHistory,
+  dbCreateProject, dbListProjectsWithCounts,
+  dbRelateMemories, dbGetRelatedMemories, dbGetMemorySummary,
+  dbGetMemoriesByProjectAndType,
+  dbCompletePlanItem, dbGetProjectContext,
+  dbListSnapshots, dbDeleteSnapshot, dbPruneOldSnapshots, dbDownloadSnapshot,
+  type RelationType,
+  dbStorageStats, dbExport, dbImport,
+} from './storage';
 import { create, insertMultiple, search } from '@orama/orama';
 import { rrf } from './rrf';
 
@@ -23,9 +35,38 @@ interface PdfEntry {
   pageEls:    HTMLElement[];  // index = pageNum - 1
 }
 
+// ── helpers ───────────────────────────────────────────────────────────────────
+/** Stable dedup key — allows re-uploading a modified file that shares a name. */
+const fileKey = (f: File) => `${f.name}::${f.size}::${f.lastModified}`;
+
+// ── types ─────────────────────────────────────────────────────────────────────
+interface MemoryEntry {
+  id: string;
+  text: string;
+  vector: number[];
+  tags: string[];
+  createdAt: number;
+  projectId?: string | null;
+}
+
 // ── state ────────────────────────────────────────────────────────────────────
 const pdfs: Map<string, PdfEntry> = new Map();
-const pendingPdfs = new Set<string>();   // in-flight ingestions
+const memories: Map<string, MemoryEntry> = new Map();
+const PROJECT_PREF       = 'pagehound:project';
+const SNAPSHOT_DATE_KEY  = 'pagehound:last-snapshot-date';
+let activeProjectId: string | null = (() => {
+  try { return localStorage.getItem(PROJECT_PREF); } catch { return null; }
+})();
+
+async function maybeDailySnapshot(): Promise<void> {
+  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  try {
+    if (localStorage.getItem(SNAPSHOT_DATE_KEY) === today) return;
+    await dbSaveSnapshot('daily', 'system');
+    localStorage.setItem(SNAPSHOT_DATE_KEY, today);
+  } catch { /* storage unavailable */ }
+}
+const pendingPdfs = new Set<string>();   // in-flight ingestions (keyed by fileKey)
 let totalPdfs  = 0;
 let readyPdfs  = 0;
 let totalPages = 0;
@@ -61,6 +102,18 @@ const askBtn           = document.getElementById('ask-btn')!;
 const pdfCount        = document.getElementById('pdf-count')!;
 const pdfCountNumber  = document.getElementById('pdf-count-number')!;
 const pdfCountLabel   = document.getElementById('pdf-count-label')!;
+const libraryBtn       = document.getElementById('library-btn')!;
+const drawerEl         = document.getElementById('drawer')!;
+const drawerBackdrop   = document.getElementById('drawer-backdrop')!;
+const drawerClose      = document.getElementById('drawer-close')!;
+const drawerBody       = document.getElementById('drawer-body')!;
+const exportBtn        = document.getElementById('export-btn')!;
+const importTriggerBtn = document.getElementById('import-trigger-btn')!;
+const importFileInput  = document.getElementById('import-file-input') as HTMLInputElement;
+const storageFill      = document.getElementById('storage-bar-fill')!;
+const storageUsed      = document.getElementById('storage-used')!;
+const storageQuota     = document.getElementById('storage-quota')!;
+const trashBadge       = document.getElementById('trash-badge')!;
 const aboutBtn         = document.getElementById('about-btn')!;
 const modalBackdrop    = document.getElementById('modal-backdrop')!;
 const modalClose       = document.getElementById('modal-close')!;
@@ -114,16 +167,16 @@ function embedTexts(texts: string[]): Promise<number[][]> {
 
 // ── PDF ingestion ─────────────────────────────────────────────────────────────
 async function ingestPDF(file: File) {
-  if (pdfs.has(file.name) || pendingPdfs.has(file.name)) return;
-  pendingPdfs.add(file.name);
+  const key = fileKey(file);
+  if (pdfs.has(key) || pendingPdfs.has(key)) return;
+  pendingPdfs.add(key);
 
   totalPdfs++;
   updatePdfCount();
   emptyState.style.display = 'none';
   const col = buildColumn(file.name);
-  library.appendChild(col.colEl);
+  library.insertBefore(col.colEl, libraryEnd);
   observeColumn(col.colEl);
-  updateLibraryCentering();
 
   let blobUrl = '';
   let pagesAddedToTotal = 0;
@@ -223,8 +276,8 @@ async function ingestPDF(file: File) {
     readyPdfs++;
     updatePdfCount();
 
-    pendingPdfs.delete(file.name);
-    pdfs.set(file.name, {
+    pendingPdfs.delete(key);
+    pdfs.set(key, {
       name: file.name,
       doc,
       blobUrl,
@@ -235,10 +288,20 @@ async function ingestPDF(file: File) {
       pageEls,
     });
 
+    const removeBtn = document.createElement('button');
+    removeBtn.className = 'pdf-remove-btn';
+    removeBtn.title = `Remove ${file.name}`;
+    removeBtn.textContent = '✕';
+    removeBtn.addEventListener('click', () => removePdf(key));
+    col.footerEl.appendChild(removeBtn);
+
+    dbSaveDocument(key, file.name, numPages, buf.byteLength, chunks, allEmbeddings, buf)
+      .catch(err => console.warn('Storage save failed:', err));
+
   } catch (err) {
     console.error(`Failed to ingest "${file.name}":`, err);
     setHint(`Failed to load "${file.name}" — the file may be corrupt or password-protected.`);
-    pendingPdfs.delete(file.name);
+    pendingPdfs.delete(key);
     totalPdfs--;
     totalPages -= pagesAddedToTotal;
     if (library.contains(col.colEl)) library.removeChild(col.colEl);
@@ -329,8 +392,8 @@ function applyResults(results: StoredChunk[]) {
     matchedPdfs.add(c.pdf);
   }
 
-  for (const [name, entry] of pdfs) {
-    if (!matchedPdfs.has(name)) {
+  for (const [, entry] of pdfs) {
+    if (!matchedPdfs.has(entry.name)) {
       entry.colEl.style.display = 'none';
       continue;
     }
@@ -339,7 +402,7 @@ function applyResults(results: StoredChunk[]) {
 
     for (const [i, card] of entry.pageEls.entries()) {
       const pageNum  = i + 1;
-      const chunks   = matchedKeys.get(`${name}::${pageNum}`);
+      const chunks   = matchedKeys.get(`${entry.name}::${pageNum}`);
       if (chunks) {
         card.classList.add('matched');
         if (!firstMatch) firstMatch = card;
@@ -362,12 +425,9 @@ function clearResults() {
     entry.colEl.style.display = '';
     for (const [i, card] of entry.pageEls.entries()) {
       card.classList.remove('matched', 'collapsed');
-      const canvas = card.querySelector('canvas') as HTMLCanvasElement | null;
+      const canvas = card.querySelector('canvas');
       if (canvas) {
-        renderPage(entry.doc, i + 1).then(fresh => {
-          canvas.getContext('2d')!.clearRect(0, 0, canvas.width, canvas.height);
-          canvas.getContext('2d')!.drawImage(fresh, 0, 0);
-        });
+        renderPage(entry.doc, i + 1).then(fresh => card.replaceChild(fresh, canvas));
       }
     }
   }
@@ -397,10 +457,12 @@ function buildColumn(name: string) {
 
   const footerEl = document.createElement('div');
   footerEl.className = 'pdf-col-footer';
-  footerEl.textContent = name;
+  const nameSpan = document.createElement('span');
+  nameSpan.textContent = name;
+  footerEl.appendChild(nameSpan);
   colEl.appendChild(footerEl);
 
-  return { colEl, headerEl, barEl, pagesEl };
+  return { colEl, headerEl, barEl, pagesEl, footerEl };
 }
 
 function buildLoadingCard(page: number): HTMLElement {
@@ -470,7 +532,21 @@ function observeColumn(colEl: HTMLElement) {
   colObserver.observe(colEl);
 }
 
-function updateLibraryCentering() { /* spacers handle centering */ }
+function removePdf(key: string) {
+  const entry = pdfs.get(key);
+  if (!entry) return;
+  pdfs.delete(key);
+  URL.revokeObjectURL(entry.blobUrl);
+  dbDeleteDocument(key).catch(err => console.warn('Storage delete failed:', err));
+  totalPdfs--;
+  readyPdfs--;
+  totalPages -= entry.doc.numPages;
+  colObserver.unobserve(entry.colEl);
+  if (library.contains(entry.colEl)) library.removeChild(entry.colEl);
+  clearResults();
+  updatePdfCount();
+  if (pdfs.size === 0 && pendingPdfs.size === 0) emptyState.style.display = '';
+}
 
 // ── service worker (offline support) ─────────────────────────────────────────
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
@@ -485,7 +561,7 @@ const claudeChip = document.getElementById('claude-chip') as HTMLButtonElement;
 const CHIP_LABEL: Record<BridgeStatus, string> = {
   off:        'Connect AI Tools',
   connecting: 'Waiting for bridge…',
-  connected:  'AI Tools connected',
+  connected:  'AI Tools connected · click to disconnect',
 };
 
 const CHIP_TOOLTIP: Record<BridgeStatus, string> = {
@@ -493,6 +569,43 @@ const CHIP_TOOLTIP: Record<BridgeStatus, string> = {
   connecting: 'Waiting for the bridge — is `node bridge/src/cli.mjs` running?',
   connected:  'AI agent connected and can search your PDFs',
 };
+
+async function buildClaudeMdBlock(projectId: string): Promise<string> {
+  const ctx = await dbGetProjectContext(projectId);
+  const archItem = ctx.items.find(i => i.type === 'architecture');
+
+  const lines: string[] = [`## PageHound memory · ${projectId}`];
+  if (archItem) lines.push(`Stack: ${archItem.text}`);
+  if (ctx.summary) lines.push(...ctx.summary.split('\n').filter(Boolean));
+
+  lines.push(
+    '',
+    '### When to drill',
+    '- Starting a task → get_project_context()',
+    '- Before a design choice → get_project_context("decision")',
+    '- Touching architecture → get_project_context("architecture")',
+    '',
+    '### When to write',
+    'ADD    → decision, completed plan, new constraint discovered',
+    'UPDATE → memory is factually wrong (not just outdated phrasing)',
+    'NOOP   → already captured accurately',
+    'BEFORE storing → call search_memory() first to avoid duplicates',
+  );
+
+  return lines.join('\n') + '\n';
+}
+
+async function retrieveMemories(query: string, k: number): Promise<MemoryEntry[]> {
+  const [queryEmb] = await embedTexts([query]);
+  // When a project is active: include that project's memories + global ones (no project_id).
+  // When no project is active: include everything.
+  const all = [...memories.values()].filter(m =>
+    !activeProjectId || m.projectId === activeProjectId || !m.projectId,
+  );
+  if (!all.length) return [];
+  const sims = all.map(m => dot(m.vector, queryEmb));
+  return argsort(sims, true).slice(0, k).map(i => all[i]);
+}
 
 const mcp = createMcpBridge(
   {
@@ -515,8 +628,150 @@ const mcp = createMcpBridge(
         })),
       };
     },
+    async storeMemory(text, tags, agent, type) {
+      const [vector] = await embedTexts([text]);
+      const id = crypto.randomUUID();
+      const projectId = activeProjectId ?? undefined;
+      const resolvedType = type ?? 'fact';
+      const entry: MemoryEntry = { id, text, vector, tags, createdAt: Date.now(), projectId };
+      await dbSaveMemory(id, text, vector, tags, { agent, projectId, type: resolvedType });
+      memories.set(id, entry);
+      setHint(`Memory saved.`);
+
+      const existing = await dbGetMemoriesByProjectAndType(projectId ?? null, resolvedType, id);
+      const response: Record<string, unknown> = {
+        id, text, tags, type: resolvedType, projectId: projectId ?? null,
+      };
+      if (existing.length > 0) {
+        response['existingOfSameType'] = existing.map(m => ({
+          id:        m.id,
+          text:      m.text.slice(0, 120),
+          createdAt: new Date(m.createdAt).toISOString(),
+        }));
+        response['hint'] =
+          `Found ${existing.length} existing ${resolvedType} memor${existing.length === 1 ? 'y' : 'ies'} in this project. ` +
+          `If this supersedes one of them, call relate_memories("${id}", oldId, "SUPERSEDES") and optionally delete_memory(oldId).`;
+      }
+      return response;
+    },
+    async searchMemory(query, k) {
+      const hits = await retrieveMemories(query, k);
+      return hits.map((m, i) => ({ rank: i + 1, id: m.id, text: m.text, tags: m.tags }));
+    },
+    listMemories() {
+      return [...memories.values()]
+        .filter(m => !activeProjectId || m.projectId === activeProjectId || !m.projectId)
+        .map(m => ({
+          id: m.id,
+          text: m.text.slice(0, 120),
+          tags: m.tags,
+          createdAt: new Date(m.createdAt).toISOString(),
+          projectId: m.projectId ?? null,
+        }));
+    },
+    async deleteMemory(id, agent) {
+      await dbSoftDeleteMemory(id, agent);
+      memories.delete(id);
+      return { deleted: id };
+    },
+    async getMemoryHistory(id) {
+      const history = await dbGetMemoryHistory(id);
+      if (!history.length) throw new Error(`Memory "${id}" not found.`);
+      return history.map((v, i) => ({
+        version:   history.length - i,
+        id:        v.id,
+        text:      v.text,
+        tags:      v.tags,
+        agent:     v.agent ?? 'unknown',
+        isCurrent: v.isCurrent,
+        createdAt: new Date(v.createdAt).toISOString(),
+      }));
+    },
+    async updateMemory(oldId, text, tags, agent, type) {
+      const existing = memories.get(oldId);
+      if (!existing) throw new Error(`Memory "${oldId}" not found.`);
+      const [vector] = await embedTexts([text]);
+      const newId = crypto.randomUUID();
+      const projectId = existing.projectId ?? activeProjectId ?? undefined;
+      await dbUpdateMemory(oldId, newId, text, vector, tags, { agent, projectId, type });
+      memories.delete(oldId);
+      memories.set(newId, { id: newId, text, vector, tags, createdAt: Date.now(), projectId });
+      setHint(`Memory updated.`);
+      return { oldId, newId, text, tags, type: type ?? 'fact' };
+    },
+    async relateMemories(fromId, toId, relationType, agent) {
+      await dbRelateMemories(fromId, toId, relationType as RelationType, agent);
+      return { from: fromId, to: toId, relation: relationType };
+    },
+    async getRelatedMemories(id) {
+      const related = await dbGetRelatedMemories(id);
+      return related.map(r => ({
+        id:           r.id,
+        text:         r.text,
+        tags:         r.tags,
+        relation:     r.relationType,
+        direction:    r.direction,
+        agent:        r.agent ?? 'unknown',
+        createdAt:    new Date(r.createdAt).toISOString(),
+      }));
+    },
+    async listProjects() {
+      const projects = await dbListProjectsWithCounts();
+      const active = activeProjectId;
+      return projects.map(p => ({
+        id:          p.id,
+        name:        p.name,
+        memoryCount: p.memoryCount,
+        active:      p.id === active,
+      }));
+    },
+    async setProject(id, name) {
+      if (!id) {
+        activeProjectId = null;
+        try { localStorage.removeItem(PROJECT_PREF); } catch { /* ok */ }
+        return { active: null };
+      }
+      if (name) await dbCreateProject(id, name);
+      activeProjectId = id;
+      try { localStorage.setItem(PROJECT_PREF, id); } catch { /* ok */ }
+      const claudeMdBlock = await buildClaudeMdBlock(id);
+      return { active: id, claudeMdBlock };
+    },
+    async getMemorySummary() {
+      return dbGetMemorySummary();
+    },
+    async getProjectContext(projectId, type) {
+      return dbGetProjectContext(projectId, type);
+    },
+    async updateCurrentWork(projectId, text, agent) {
+      const [vector] = await embedTexts([text]);
+      const id = crypto.randomUUID();
+      // retire old current entry from in-memory map
+      for (const [k, m] of memories) {
+        if (m.projectId === projectId && (m as MemoryEntry & { type?: string }).type === 'current') {
+          memories.delete(k);
+        }
+      }
+      await dbSaveMemory(id, text, vector, [], { agent, projectId, type: 'current' });
+      memories.set(id, { id, text, vector, tags: [], createdAt: Date.now(), projectId });
+      setHint(`Current work updated.`);
+      const claudeMdBlock = await buildClaudeMdBlock(projectId);
+      return { id, projectId, text, claudeMdBlock };
+    },
+    async addPlanItem(projectId, text, agent) {
+      const [vector] = await embedTexts([text]);
+      const id = crypto.randomUUID();
+      await dbSaveMemory(id, text, vector, [], { agent, projectId, type: 'plan' });
+      memories.set(id, { id, text, vector, tags: [], createdAt: Date.now(), projectId });
+      setHint(`Plan item added.`);
+      return { id, projectId, text };
+    },
+    async completePlanItem(id) {
+      await dbCompletePlanItem(id);
+      return { id, completed: true };
+    },
     readPage(file, page) {
-      const entry = pdfs.get(file);
+      const entry = [...pdfs.values()].find(e => e.name === file);
       if (!entry) throw new Error(`No loaded PDF named "${file}". Use list_documents for exact names.`);
       if (!Number.isInteger(page) || page < 1 || page > entry.doc.numPages) {
         throw new Error(`"${file}" has pages 1-${entry.doc.numPages}.`);
@@ -552,6 +807,282 @@ claudeChip.addEventListener('click', () => (mcp.enabled ? mcp.disable() : mcp.en
 claudeChip.title = CHIP_TOOLTIP.off;
 if (loadPref()) mcp.enable();
 
+// ── drawer ────────────────────────────────────────────────────────────────────
+let activeTab: 'docs' | 'memories' | 'trash' | 'snapshots' = 'docs';
+
+function formatBytes(b: number): string {
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function openDrawer() {
+  drawerEl.removeAttribute('hidden');
+  drawerBackdrop.removeAttribute('hidden');
+  refreshDrawer();
+}
+
+function closeDrawer() {
+  drawerEl.setAttribute('hidden', '');
+  drawerBackdrop.setAttribute('hidden', '');
+}
+
+async function refreshDrawer() {
+  const [{ usedBytes, quotaBytes }, deleted] = await Promise.all([
+    dbStorageStats(),
+    dbGetDeletedMemories(),
+  ]);
+  storageUsed.textContent  = formatBytes(usedBytes);
+  storageQuota.textContent = quotaBytes > 0 ? formatBytes(quotaBytes) : '–';
+  const pct = quotaBytes > 0 ? Math.min((usedBytes / quotaBytes) * 100, 100) : 0;
+  storageFill.style.width  = `${pct.toFixed(2)}%`;
+  if (deleted.length > 0) {
+    trashBadge.textContent = String(deleted.length);
+    trashBadge.removeAttribute('hidden');
+  } else {
+    trashBadge.setAttribute('hidden', '');
+  }
+  if (activeTab === 'docs') renderDocsTab();
+  else if (activeTab === 'memories') renderMemoriesTab();
+  else if (activeTab === 'trash') renderTrashTab();
+  else renderSnapshotsTab();
+}
+
+function renderDocsTab() {
+  if (pdfs.size === 0) {
+    drawerBody.innerHTML = '<p class="drawer-empty">No documents loaded.</p>';
+    return;
+  }
+  drawerBody.innerHTML = '';
+  for (const [key, entry] of pdfs) {
+    const item = document.createElement('div');
+    item.className = 'drawer-item';
+    item.innerHTML = `
+      <div class="drawer-item-info">
+        <div class="drawer-item-name" title="${entry.name}">${entry.name}</div>
+        <div class="drawer-item-meta">${entry.doc.numPages} pages · ${entry.chunks.length} passages</div>
+      </div>
+      <button class="drawer-item-delete" title="Remove">✕</button>
+    `;
+    item.querySelector('.drawer-item-delete')!.addEventListener('click', () => {
+      removePdf(key);
+      refreshDrawer();
+    });
+    drawerBody.appendChild(item);
+  }
+}
+
+async function renderMemoriesTab() {
+  drawerBody.innerHTML = '';
+
+  // project filter selector
+  const projects = await dbListProjectsWithCounts();
+  if (projects.length > 0) {
+    const sel = document.createElement('select');
+    sel.className = 'drawer-project-select';
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'All projects';
+    if (!activeProjectId) allOpt.selected = true;
+    sel.appendChild(allOpt);
+    for (const p of projects) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.memoryCount})`;
+      if (p.id === activeProjectId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+    sel.addEventListener('change', () => {
+      activeProjectId = sel.value || null;
+      try {
+        if (activeProjectId) localStorage.setItem(PROJECT_PREF, activeProjectId);
+        else localStorage.removeItem(PROJECT_PREF);
+      } catch { /* ok */ }
+      renderMemoriesTab();
+    });
+    drawerBody.appendChild(sel);
+  }
+
+  const visible = [...memories.values()].filter(
+    m => !activeProjectId || m.projectId === activeProjectId,
+  );
+  if (visible.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'drawer-empty';
+    empty.textContent = memories.size === 0
+      ? 'No memories stored yet.\nAsk Claude to remember something.'
+      : 'No memories in this project.';
+    drawerBody.appendChild(empty);
+    return;
+  }
+  for (const mem of visible) {
+    const id = mem.id;
+    const item = document.createElement('div');
+    item.className = 'drawer-item';
+    const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
+    const date = new Date(mem.createdAt).toLocaleDateString();
+    item.innerHTML = `
+      <div class="drawer-item-info">
+        <div class="drawer-item-name">${preview}</div>
+        <div class="drawer-item-meta">${date}${mem.tags.length ? ' · ' + mem.tags.join(', ') : ''}</div>
+      </div>
+      <button class="drawer-item-delete" title="Delete">✕</button>
+    `;
+    item.querySelector('.drawer-item-delete')!.addEventListener('click', async () => {
+      await dbSoftDeleteMemory(id, 'user');
+      memories.delete(id);
+      refreshDrawer();
+    });
+    drawerBody.appendChild(item);
+  }
+}
+
+async function renderTrashTab() {
+  drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
+  const deleted = await dbGetDeletedMemories();
+  if (deleted.length === 0) {
+    drawerBody.innerHTML = '<p class="drawer-empty">Trash is empty.</p>';
+    return;
+  }
+  drawerBody.innerHTML = '';
+  for (const mem of deleted) {
+    const item = document.createElement('div');
+    item.className = 'drawer-item';
+    const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
+    const deletedDate = new Date(mem.deletedAt).toLocaleDateString();
+    const by = mem.deletedBy ? ` by ${mem.deletedBy}` : '';
+    item.innerHTML = `
+      <div class="drawer-item-info">
+        <div class="drawer-item-name">${preview}</div>
+        <div class="drawer-item-meta">${mem.tags.length ? mem.tags.join(', ') + ' · ' : ''}deleted ${deletedDate}${by}</div>
+      </div>
+      <button class="drawer-item-restore" title="Restore">Restore</button>
+    `;
+    item.querySelector('.drawer-item-restore')!.addEventListener('click', async () => {
+      await dbRestoreDeletedMemory(mem.id);
+      const restored = (await dbLoadAllMemories()).find(m => m.id === mem.id);
+      if (restored) memories.set(restored.id, restored);
+      refreshDrawer();
+    });
+    drawerBody.appendChild(item);
+  }
+}
+
+function relativeTime(ts: number): string {
+  const diff = Date.now() - ts;
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 1)  return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24)  return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days === 1) return 'yesterday';
+  if (days < 7)  return `${days}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function snapSection(title: string): HTMLElement {
+  const h = document.createElement('div');
+  h.className = 'snap-section-header';
+  h.textContent = title;
+  return h;
+}
+
+async function renderSnapshotsTab() {
+  drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
+  const list = await dbListSnapshots();
+  if (list.length === 0) {
+    drawerBody.innerHTML = '<p class="drawer-empty">No snapshots yet.<br>They are created automatically before deletes and once daily (when memories exist).</p>';
+    return;
+  }
+  drawerBody.innerHTML = '';
+
+  const todayStr     = new Date().toDateString();
+  const yesterdayStr = new Date(Date.now() - 86_400_000).toDateString();
+
+  const groups = { today: [] as typeof list, yesterday: [] as typeof list, older: [] as typeof list };
+  for (const s of list) {
+    const d = new Date(s.savedAt).toDateString();
+    if (d === todayStr)        groups.today.push(s);
+    else if (d === yesterdayStr) groups.yesterday.push(s);
+    else                       groups.older.push(s);
+  }
+
+  const renderGroup = (title: string, items: typeof list) => {
+    if (!items.length) return;
+    drawerBody.appendChild(snapSection(title));
+    for (const snap of items) {
+      const isAuto    = snap.label === 'daily';
+      const badgeCls  = isAuto ? 'snap-badge-auto' : snap.label.startsWith('before') ? 'snap-badge-trigger' : 'snap-badge-manual';
+      const badgeText = isAuto ? 'auto' : snap.label.startsWith('before') ? 'triggered' : 'manual';
+      const labelStr  = snap.label.replace(/-/g, ' ');
+      const countStr  = snap.memoryCount > 0 ? `${snap.memoryCount} memor${snap.memoryCount === 1 ? 'y' : 'ies'}` : 'empty';
+
+      const item = document.createElement('div');
+      item.className = 'drawer-item';
+      item.innerHTML = `
+        <div class="drawer-item-info">
+          <div class="drawer-item-name snap-label">
+            ${labelStr}
+            <span class="snap-badge ${badgeCls}">${badgeText}</span>
+          </div>
+          <div class="drawer-item-meta">${relativeTime(snap.savedAt)} · ${countStr}</div>
+        </div>
+        <div class="drawer-item-actions">
+          <button class="snap-download" title="Download as JSON">↓</button>
+          <button class="drawer-item-delete snap-delete" title="Delete snapshot">✕</button>
+        </div>
+      `;
+      item.querySelector('.snap-download')!.addEventListener('click', () =>
+        dbDownloadSnapshot(snap.fname).catch(err => console.error('Download failed:', err)),
+      );
+      item.querySelector('.snap-delete')!.addEventListener('click', async () => {
+        await dbDeleteSnapshot(snap.fname);
+        refreshDrawer();
+      });
+      drawerBody.appendChild(item);
+    }
+  };
+
+  renderGroup('Today', groups.today);
+  renderGroup('Yesterday', groups.yesterday);
+  renderGroup('Earlier', groups.older);
+}
+
+libraryBtn.addEventListener('click', openDrawer);
+drawerClose.addEventListener('click', closeDrawer);
+drawerBackdrop.addEventListener('click', closeDrawer);
+
+document.querySelectorAll('.drawer-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
+    tab.classList.add('active');
+    activeTab = (tab as HTMLElement).dataset['tab'] as 'docs' | 'memories' | 'trash' | 'snapshots';
+    refreshDrawer();
+  });
+});
+
+exportBtn.addEventListener('click', () =>
+  dbExport().catch(err => { console.error('Export failed:', err); setHint('Export failed.'); }),
+);
+
+importTriggerBtn.addEventListener('click', () => importFileInput.click());
+importFileInput.addEventListener('change', async () => {
+  const file = importFileInput.files?.[0];
+  if (!file) return;
+  importFileInput.value = '';
+  try {
+    const count = await dbImport(file);
+    const allMems = await dbLoadAllMemories();
+    memories.clear();
+    for (const m of allMems) memories.set(m.id, m);
+    setHint(`Imported ${count} memories.`);
+    refreshDrawer();
+  } catch (err) {
+    console.error('Import failed:', err);
+    setHint('Import failed — invalid backup file.');
+  }
+});
+
 // ── about modal ───────────────────────────────────────────────────────────────
 aboutBtn.addEventListener('click', () => modalBackdrop.removeAttribute('hidden'));
 modalClose.addEventListener('click', () => modalBackdrop.setAttribute('hidden', ''));
@@ -559,9 +1090,94 @@ modalBackdrop.addEventListener('click', e => {
   if (e.target === modalBackdrop) modalBackdrop.setAttribute('hidden', '');
 });
 
+// ── IndexedDB restore ─────────────────────────────────────────────────────────
+async function restorePdf(rec: Awaited<ReturnType<typeof dbLoadAllDocuments>>[number]) {
+  const { key, name, bytes, chunks, embeddings } = rec;
+  if (pdfs.has(key) || totalPages >= PAGE_CAP) return;
+
+  totalPdfs++;
+  updatePdfCount();
+  emptyState.style.display = 'none';
+
+  const col = buildColumn(name);
+  library.insertBefore(col.colEl, libraryEnd);
+  observeColumn(col.colEl);
+
+  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  const doc     = await loadPDF(bytes.slice(0));
+  const numPages = doc.numPages;
+
+  if (totalPages + numPages > PAGE_CAP) {
+    URL.revokeObjectURL(blobUrl);
+    library.removeChild(col.colEl);
+    totalPdfs--;
+    updatePdfCount();
+    return;
+  }
+  totalPages += numPages;
+
+  col.pagesEl.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) { e.preventDefault(); openPdfViewer(blobUrl, 1); }
+  }, { passive: false });
+
+  const pageEls: HTMLElement[] = [];
+  for (let p = 1; p <= numPages; p++) {
+    const card = buildLoadingCard(p);
+    col.pagesEl.appendChild(card);
+    pageEls.push(card);
+    renderPage(doc, p).then(canvas => {
+      card.innerHTML = '';
+      card.appendChild(canvas);
+      const label = document.createElement('div');
+      label.className = 'page-num';
+      label.textContent = String(p);
+      card.appendChild(label);
+      card.classList.remove('loading');
+    });
+    card.addEventListener('click', () => {
+      if (card.classList.contains('collapsed')) {
+        card.classList.remove('collapsed');
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else {
+        openPdfViewer(blobUrl, p);
+      }
+    });
+  }
+
+  (col.barEl.parentElement as HTMLElement).style.display = 'none';
+  readyPdfs++;
+  updatePdfCount();
+
+  pdfs.set(key, { name, doc, blobUrl, chunks: chunks as StoredChunk[], embeddings, colEl: col.colEl, pagesEl: col.pagesEl, pageEls });
+
+  const removeBtn = document.createElement('button');
+  removeBtn.className = 'pdf-remove-btn';
+  removeBtn.title = `Remove ${name}`;
+  removeBtn.textContent = '✕';
+  removeBtn.addEventListener('click', () => removePdf(key));
+  col.footerEl.appendChild(removeBtn);
+}
+
 // ── init ──────────────────────────────────────────────────────────────────────
-(function addLibrarySpacers() {
+const libraryEnd = (() => {
   const mk = () => { const d = document.createElement('div'); d.className = 'library-spacer'; return d; };
   library.insertBefore(mk(), library.firstChild);
-  library.appendChild(mk());
-}());
+  const end = mk();
+  library.appendChild(end);
+  return end;
+})();
+
+Promise.all([
+  dbLoadAllDocuments()
+    .then(records => {
+      if (records.length) setHint(`Restoring ${records.length} PDF${records.length !== 1 ? 's' : ''}…`);
+      return Promise.all(records.map(restorePdf));
+    })
+    .then(() => { if (pdfs.size > 0) setHint(''); }),
+  dbLoadAllMemories()
+    .then(mems => { for (const m of mems) memories.set(m.id, m); }),
+]).then(async () => {
+  // Run after memories are loaded so we know there's something worth snapshotting
+  if (memories.size > 0) await maybeDailySnapshot();
+  dbPruneOldSnapshots().catch(() => { /* non-critical */ });
+}).catch(err => console.warn('Storage restore failed:', err));

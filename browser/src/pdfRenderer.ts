@@ -82,7 +82,7 @@ export async function highlightChunk(
   const regionItems = new Set(pageWords.slice(matchStart, end).map(x => x.item));
 
   ctx.save();
-  ctx.fillStyle = 'rgba(254, 240, 138, 0.38)';
+  ctx.fillStyle = 'rgba(255, 212, 59, 0.40)';
   for (const item of regionItems) {
     const [,,,, tx, ty] = item.transform;
     const pt = vp.convertToViewportPoint(tx, ty);

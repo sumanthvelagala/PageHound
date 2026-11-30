@@ -13,8 +13,49 @@
  */
 import http from 'node:http';
 import readline from 'node:readline';
-import { readFileSync } from 'node:fs';
+import { createReadStream, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { extname, join } from 'node:path';
 import { attachWebSocketServer } from './ws.mjs';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js':   'application/javascript',
+  '.mjs':  'application/javascript',
+  '.css':  'text/css',
+  '.svg':  'image/svg+xml',
+  '.png':  'image/png',
+  '.ico':  'image/x-icon',
+  '.wasm': 'application/wasm',
+};
+
+// SharedArrayBuffer requires COEP + COOP even on localhost.
+const SECURITY_HEADERS = {
+  'Cross-Origin-Embedder-Policy': 'credentialless',
+  'Cross-Origin-Opener-Policy':   'same-origin',
+};
+
+function serveStatic(req, res, serveDir) {
+  let pathname = new URL(req.url, 'http://x').pathname;
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const filePath = join(serveDir, pathname);
+  try {
+    statSync(filePath);
+    res.writeHead(200, { 'Content-Type': MIME[extname(filePath)] ?? 'application/octet-stream', ...SECURITY_HEADERS });
+    createReadStream(filePath).pipe(res);
+  } catch {
+    // SPA fallback for extensionless routes; return 404 for missing assets
+    if (!extname(pathname)) {
+      try {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...SECURITY_HEADERS });
+        createReadStream(join(serveDir, 'index.html')).pipe(res);
+      } catch {
+        res.writeHead(500).end('App not built — run: npm run build in browser/');
+      }
+    } else {
+      res.writeHead(404).end('Not found');
+    }
+  }
+}
 
 const { version: VERSION } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -35,7 +76,7 @@ export const TOOLS = [
   {
     name: 'search_documents',
     description:
-      'Semantic + keyword search over the PDFs the user has loaded in the PDF Search browser tab. ' +
+      'Semantic + keyword search over the PDFs the user has loaded in the PageHound browser tab. ' +
       'Returns the most relevant verbatim passages with file name and page number.',
     inputSchema: {
       type: 'object',
@@ -63,6 +104,250 @@ export const TOOLS = [
       required: ['file', 'page'],
     },
   },
+  {
+    name: 'store_memory',
+    description:
+      'Persist a fact, preference, decision, or lesson to the user\'s private memory store. ' +
+      'Memories persist across sessions and are shared with all connected AI agents. ' +
+      '\n\nALWAYS call this when you learn: a user or team preference, a project design decision, ' +
+      'something the user explicitly asks you to remember, a recurring pattern, or a lesson from a bug or failure. ' +
+      '\n\nPick `type` carefully — it controls how the memory should be managed:\n' +
+      '• "fact" — general piece of information. Update with update_memory if it becomes outdated.\n' +
+      '• "preference" — a user or team preference on a single topic (e.g. "always use tabs"). ' +
+        'Only ONE preference per topic. When the preference changes, call relate_memories(new, old, "SUPERSEDES") then delete_memory(old).\n' +
+      '• "architectural_decision" — a design or technology choice (e.g. "we use PostgreSQL, not MySQL"). ' +
+        'NEVER delete. When a decision is reversed, store the new decision and call relate_memories(new, old, "SUPERSEDES").\n' +
+      '• "lesson" — something learned from a failure, bug, or surprise. NEVER delete or update — add a new lesson instead.\n' +
+      '• "constraint" — a hard non-negotiable requirement. When new information conflicts, call relate_memories(new, existing, "CONTRADICTS").',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The memory to store. Write it as a complete, self-contained sentence.' },
+        type: {
+          type: 'string',
+          enum: ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
+                 'architecture', 'scope', 'current', 'plan', 'decision'],
+          description:
+            'Memory type — controls retention and update behaviour. Defaults to "fact".\n' +
+            'Project memory types (use with project_id):\n' +
+            '• "current" — what\'s being worked on NOW. Only one per project — auto-replaces previous.\n' +
+            '• "plan" — roadmap item. Use complete_plan_item() to close, never delete.\n' +
+            '• "decision" — append-only design/tech choice. When reversed, store new + SUPERSEDES old.\n' +
+            '• "architecture" — versioned component/file map. Update with update_memory.\n' +
+            '• "scope" — versioned in/out-of-scope definition.\n' +
+            'BEFORE storing: call search_memory(query) — if >0.92 similar exists, UPDATE instead.',
+        },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional labels, e.g. ["auth", "project:my-app"]. Used for filtering in list_memories.',
+        },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'search_memory',
+    description:
+      'Semantic search over stored memories. ' +
+      'ALWAYS call this at the start of a conversation or before answering questions that may benefit from past context. ' +
+      'Memories are shared across all connected AI agents and persist across sessions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What to look for in stored memories.' },
+        k: { type: 'integer', minimum: 1, maximum: 20, description: 'Number of results (default 5).' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'list_memories',
+    description: 'List all stored memories with their IDs, text previews, tags and timestamps.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'delete_memory',
+    description: 'Delete a memory by its ID. Use list_memories to find the ID first.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Memory ID as returned by store_memory or list_memories.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'relate_memories',
+    description:
+      'Declare a typed relationship between two memories. ' +
+      'Use this whenever you store or update a memory that logically connects to an existing one. ' +
+      'Relation types: ' +
+      'SUPERSEDES (new decision/fact replaces an old one), ' +
+      'RELATES_TO (general connection), ' +
+      'CONTRADICTS (new info conflicts with existing), ' +
+      'PART_OF (this memory is a detail of a larger one).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from_id:       { type: 'string', description: 'The newer or more specific memory ID.' },
+        to_id:         { type: 'string', description: 'The older or broader memory ID.' },
+        relation_type: { type: 'string', enum: ['SUPERSEDES', 'RELATES_TO', 'CONTRADICTS', 'PART_OF'] },
+      },
+      required: ['from_id', 'to_id', 'relation_type'],
+    },
+  },
+  {
+    name: 'get_related_memories',
+    description:
+      'Return all memories directly connected to a given memory via declared relations. ' +
+      'Use this to navigate the memory graph — find what a memory supersedes, contradicts, or relates to.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Memory ID to find relations for.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'list_projects',
+    description: 'List all memory projects with their memory counts. Use this to find project IDs before calling set_project.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_project',
+    description:
+      'Set the active project context. All subsequent store_memory and update_memory calls will be tagged with this project. ' +
+      'Creates the project if it does not exist. Pass an empty id to clear the active project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id:   { type: 'string', description: 'Project ID (use a short slug, e.g. "my-app").' },
+        name: { type: 'string', description: 'Human-readable project name. Required when creating a new project.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'get_memory_history',
+    description:
+      'Return the full version history of a memory, newest first. ' +
+      'Each entry shows the text, agent, and timestamp at that version. ' +
+      'Use this to audit what changed and who changed it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Memory ID (current or any historical version).' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'get_memory_summary',
+    description:
+      'Return a structured overview of all stored memories: total count, breakdown by type, ' +
+      'breakdown by project, and the top 10 most-used tags. ' +
+      'Call this at the start of a session before writing new memories so you can orient yourself, ' +
+      'spot gaps, and avoid creating duplicates.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'update_memory',
+    description:
+      'Correct or refine an existing memory — preserves full version history via a parent_id chain. ' +
+      'Prefer this over delete + store when fixing a fact or clarifying wording. ' +
+      'Do NOT use for "lesson" memories — add a new lesson instead. ' +
+      'Returns the new memory ID (the old ID remains accessible via get_memory_history).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id:   { type: 'string', description: 'ID of the memory to update (from list_memories or store_memory).' },
+        text: { type: 'string', description: 'New text for the memory.' },
+        type: {
+          type: 'string',
+          enum: ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
+                 'architecture', 'scope', 'current', 'plan', 'decision'],
+          description: 'New type, if changing it. Omit to keep the existing type.',
+        },
+        tags: { type: 'array', items: { type: 'string' }, description: 'New tags (replaces existing tags).' },
+      },
+      required: ['id', 'text'],
+    },
+  },
+  {
+    name: 'get_project_context',
+    description:
+      'Tiered project memory loader — the primary way to read project memory.\n\n' +
+      'No type (Tier 1): returns a compact index with one-line preview per memory and type counts. ' +
+      '~200-400 tokens. Call this at session start or when switching tasks.\n\n' +
+      'With type (Tier 2): returns the full text of all memories of that type. ' +
+      'Only drill in when you need the detail.\n\n' +
+      'Type values: "decision" · "architecture" · "scope" · "plan" · "lesson" · "constraint" · "current"\n\n' +
+      'WHEN TO CALL:\n' +
+      '• Starting a task → get_project_context() for the index\n' +
+      '• Before a design choice → get_project_context("decision") to avoid repeating old decisions\n' +
+      '• Touching architecture → get_project_context("architecture")\n' +
+      '• Confused about scope → get_project_context("scope")\n' +
+      '• Counts in Tier 1 show >0 for a type you need → drill in',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Project ID (from list_projects or set_project).' },
+        type: {
+          type: 'string',
+          enum: ['decision', 'architecture', 'scope', 'plan', 'lesson', 'constraint', 'current',
+                 'fact', 'preference'],
+          description: 'Omit for compact index (Tier 1). Pass a type for full group (Tier 2).',
+        },
+      },
+      required: ['project_id'],
+    },
+  },
+  {
+    name: 'update_current_work',
+    description:
+      'Replace the single "current work" entry for the active project. ' +
+      'There is always exactly one — calling this auto-retires the previous one. ' +
+      'Call this whenever you switch tasks or start something new.\n\n' +
+      'WHEN TO CALL: switching task focus, starting a new subtask, or at the end of a session to record where you left off.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Project ID.' },
+        text: { type: 'string', description: 'What is being worked on right now. One concise sentence.' },
+      },
+      required: ['project_id', 'text'],
+    },
+  },
+  {
+    name: 'add_plan_item',
+    description:
+      'Add an item to the project plan. Plan items are ordered roadmap tasks — open until completed. ' +
+      'Use complete_plan_item when done. Never delete plan items.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        project_id: { type: 'string', description: 'Project ID.' },
+        text: { type: 'string', description: 'The plan item. Write as an actionable task.' },
+        tags: { type: 'array', items: { type: 'string' }, description: 'Optional labels.' },
+      },
+      required: ['project_id', 'text'],
+    },
+  },
+  {
+    name: 'complete_plan_item',
+    description:
+      'Mark a plan item as completed. Sets completed_at timestamp — never deletes the row. ' +
+      'Completed items remain visible in get_project_context("plan") with their completion time.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Plan item memory ID (from get_project_context("plan")).' },
+      },
+      required: ['id'],
+    },
+  },
 ];
 
 function validateArgs(tool, args) {
@@ -73,8 +358,70 @@ function validateArgs(tool, args) {
   } else if (tool === 'read_page') {
     if (typeof a.file !== 'string' || !a.file) return '`file` must be a non-empty string';
     if (!(Number.isInteger(a.page) && a.page >= 1)) return '`page` must be an integer >= 1';
+  } else if (tool === 'search_memory') {
+    if (typeof a.query !== 'string' || !a.query.trim()) return '`query` must be a non-empty string';
+    if (a.k !== undefined && !(Number.isInteger(a.k) && a.k >= 1 && a.k <= 20)) return '`k` must be an integer 1-20';
+  } else if (tool === 'delete_memory') {
+    if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
+  } else if (tool === 'relate_memories') {
+    if (typeof a.from_id !== 'string' || !a.from_id.trim()) return '`from_id` must be a non-empty string';
+    if (typeof a.to_id   !== 'string' || !a.to_id.trim())   return '`to_id` must be a non-empty string';
+    const valid = ['SUPERSEDES', 'RELATES_TO', 'CONTRADICTS', 'PART_OF'];
+    if (!valid.includes(a.relation_type)) return `\`relation_type\` must be one of: ${valid.join(', ')}`;
+  } else if (tool === 'get_related_memories') {
+    if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
+  } else if (tool === 'set_project') {
+    if (typeof a.id !== 'string') return '`id` must be a string';
+  } else if (tool === 'get_memory_history') {
+    if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
+  } else if (tool === 'update_memory') {
+    if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
+    if (typeof a.text !== 'string' || !a.text.trim()) return '`text` must be a non-empty string';
+    const validTypes = ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
+                        'architecture', 'scope', 'current', 'plan', 'decision'];
+    if (a.type !== undefined && !validTypes.includes(a.type)) return `\`type\` must be one of: ${validTypes.join(', ')}`;
+  } else if (tool === 'store_memory') {
+    if (typeof a.text !== 'string' || !a.text.trim()) return '`text` must be a non-empty string';
+    const validTypes = ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
+                        'architecture', 'scope', 'current', 'plan', 'decision'];
+    if (a.type !== undefined && !validTypes.includes(a.type)) return `\`type\` must be one of: ${validTypes.join(', ')}`;
+  } else if (tool === 'get_project_context') {
+    if (typeof a.project_id !== 'string' || !a.project_id.trim()) return '`project_id` must be a non-empty string';
+  } else if (tool === 'update_current_work') {
+    if (typeof a.project_id !== 'string' || !a.project_id.trim()) return '`project_id` must be a non-empty string';
+    if (typeof a.text !== 'string' || !a.text.trim()) return '`text` must be a non-empty string';
+  } else if (tool === 'add_plan_item') {
+    if (typeof a.project_id !== 'string' || !a.project_id.trim()) return '`project_id` must be a non-empty string';
+    if (typeof a.text !== 'string' || !a.text.trim()) return '`text` must be a non-empty string';
+  } else if (tool === 'complete_plan_item') {
+    if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
   }
   return null;
+}
+
+/** Write (or replace) the PageHound block in CLAUDE.md at `dir`. */
+function writeClaudeMdBlock(block, dir) {
+  const filePath    = join(dir, 'CLAUDE.md');
+  const startMarker = '<!-- PageHound:start -->';
+  const endMarker   = '<!-- PageHound:end -->';
+  const full        = `${startMarker}\n${block.trimEnd()}\n${endMarker}`;
+
+  let existing = '';
+  try { existing = readFileSync(filePath, 'utf8'); } catch { /* new file */ }
+
+  const si = existing.indexOf(startMarker);
+  const ei = existing.indexOf(endMarker);
+
+  if (si !== -1 && ei !== -1) {
+    // Replace the existing block in-place
+    writeFileSync(filePath, existing.slice(0, si) + full + existing.slice(ei + endMarker.length), 'utf8');
+  } else if (existing.trim()) {
+    // Append after existing content
+    writeFileSync(filePath, existing.trimEnd() + '\n\n' + full + '\n', 'utf8');
+  } else {
+    // New file
+    writeFileSync(filePath, full + '\n', 'utf8');
+  }
 }
 
 export function createBridge({
@@ -83,19 +430,48 @@ export function createBridge({
   origins = DEFAULT_ORIGINS,
   timeoutMs = 30_000,
   maxResultChars = 60_000,
+  serveDir = null,
+  claudeMdDir = process.cwd(),
   input = process.stdin,
   output = process.stdout,
   log = (...a) => console.error('[pdf-search-bridge]', ...a),
 } = {}) {
   let tab = null;            // active Connection
   let tabInfo = null;        // from "hello"
+  let agentName = 'agent';   // from MCP initialize clientInfo
   let nextId = 1;
-  const pending = new Map(); // id -> {resolve, reject, timer}
+  const pending = new Map();          // id -> {resolve, reject, timer}  (tab calls)
+  const pendingSampling = new Map();  // id -> {resolve, reject}          (MCP sampling)
   let listenError = null;
 
   // ── WebSocket side ──────────────────────────────────────────────────────────
-  const server = http.createServer((_req, res) => {
-    res.writeHead(404).end();   // plain HTTP is not served
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+
+    // POST /api/extract — benchmark/supervisor test endpoint
+    // Calls sample() → sampling/createMessage → Claude Code inference
+    if (req.method === 'POST' && url.pathname === '/api/extract') {
+      res.setHeader('Content-Type', 'application/json');
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const { systemPrompt, userContent, maxTokens = 1500 } = JSON.parse(body);
+          const result = await sample({
+            systemPrompt,
+            messages: [{ role: 'user', content: { type: 'text', text: userContent } }],
+            maxTokens,
+          });
+          res.writeHead(200).end(JSON.stringify({ result }));
+        } catch (err) {
+          res.writeHead(500).end(JSON.stringify({ error: err.message }));
+        }
+      });
+      return;
+    }
+
+    if (serveDir) return serveStatic(req, res, serveDir);
+    res.writeHead(404).end();
   });
   const allowed = new Set(origins);
   attachWebSocketServer(server, {
@@ -162,7 +538,7 @@ export function createBridge({
         reject(new Error(`The browser tab did not answer within ${timeoutMs / 1000}s (is the tab asleep or still indexing?).`));
       }, timeoutMs);
       pending.set(id, { resolve, reject, timer });
-      tab.send(JSON.stringify({ id, tool, args: args ?? {} }));
+      tab.send(JSON.stringify({ id, tool, args: args ?? {}, agent: agentName }));
     });
   }
 
@@ -178,6 +554,12 @@ export function createBridge({
     if (bad) return reply(id, { isError: true, content: [{ type: 'text', text: `Invalid arguments: ${bad}` }] });
     try {
       const result = await callTab(name, params.arguments);
+      // Write CLAUDE.md after set_project / update_current_work if the browser included a block
+      if ((name === 'set_project' || name === 'update_current_work') &&
+          typeof result?.claudeMdBlock === 'string' && result.claudeMdBlock) {
+        try { writeClaudeMdBlock(result.claudeMdBlock, claudeMdDir); }
+        catch (err) { log('CLAUDE.md write failed:', err.message); }
+      }
       let text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
       if (text.length > maxResultChars) {
         text = text.slice(0, maxResultChars) + '\n…[truncated by bridge; ask for fewer results]';
@@ -188,6 +570,31 @@ export function createBridge({
     }
   }
 
+  // ── MCP sampling (server → client, then awaits response) ────────────────────
+  // Called by supervisor to run inference via the connected MCP client.
+  function sample({ systemPrompt, messages, maxTokens = 1000 }) {
+    return new Promise((resolve, reject) => {
+      const sid = String(nextId++);
+      pendingSampling.set(sid, { resolve, reject });
+      write({
+        jsonrpc: '2.0',
+        id: sid,
+        method: 'sampling/createMessage',
+        params: {
+          messages,
+          maxTokens,
+          ...(systemPrompt ? { systemPrompt } : {}),
+        },
+      });
+      // 60s timeout for sampling (LLM inference can be slow)
+      setTimeout(() => {
+        if (!pendingSampling.has(sid)) return;
+        pendingSampling.delete(sid);
+        reject(new Error('sampling/createMessage timed out after 60s'));
+      }, 60_000);
+    });
+  }
+
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   rl.on('line', line => {
     if (!line.trim()) return;
@@ -195,11 +602,24 @@ export function createBridge({
     try { msg = JSON.parse(line); } catch { return fail(null, -32700, 'Parse error'); }
     const { id, method, params } = msg;
     const isRequest = id !== undefined && id !== null;
+
+    // Handle sampling responses from the MCP client
+    if (!method && id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
+      const sp = pendingSampling.get(String(id));
+      if (sp) {
+        pendingSampling.delete(String(id));
+        if (msg.error) sp.reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
+        else sp.resolve(msg.result?.content?.text ?? JSON.stringify(msg.result));
+        return;
+      }
+    }
+
     switch (method) {
       case 'initialize':
+        if (params?.clientInfo?.name) agentName = params.clientInfo.name;
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, sampling: {} },
           serverInfo: { name: 'pdf-search-bridge', version: VERSION },
         });
       case 'ping':       return isRequest && reply(id, {});
@@ -215,7 +635,10 @@ export function createBridge({
     get port() { return server.address()?.port; },
     get tabConnected() { return tab !== null; },
     get tabInfo() { return tabInfo; },
+    get listenError() { return listenError; },
     closed: new Promise(resolve => rl.once('close', resolve)),
+    callTab,
+    sample,
     close() {
       rl.close();
       tab?.close(1001, 'bridge shutting down');

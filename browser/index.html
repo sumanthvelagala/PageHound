@@ -3,26 +3,62 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>PDF Search — Private In-Browser Document Search</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>PageHound — Private In-Browser Document Search</title>
     <meta name="description" content="Search your PDFs privately, right in the browser. No uploads, no server, no account — AI-powered semantic search runs entirely on your device via WebAssembly." />
     <meta name="keywords" content="PDF search, private PDF viewer, in-browser search, semantic search, offline document search, local PDF" />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="PDF Search — Private In-Browser Document Search" />
+    <meta property="og:title" content="PageHound — Private In-Browser Document Search" />
     <meta property="og:description" content="Search your PDFs privately, right in the browser. No uploads, no server, no account — AI-powered semantic search runs entirely on your device via WebAssembly." />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="PDF Search — Private In-Browser Document Search" />
+    <meta name="twitter:title" content="PageHound — Private In-Browser Document Search" />
     <meta name="twitter:description" content="Search your PDFs privately, right in the browser. No uploads, no server, no account — AI-powered semantic search runs entirely on your device via WebAssembly." />
   </head>
   <body>
     <div id="app">
-      <header class="header">
-        <span class="app-title">PDF Search</span>
-        <div class="header-right">
-          <button class="claude-chip" id="claude-chip" data-status="off" title="Connect this tab to AI tools — click for setup instructions">Connect AI Tools</button>
-          <span class="privacy-badge">🔒 100% local · no server</span>
-          <button class="about-btn" id="about-btn" title="About">?</button>
+      <!-- Top-left wordmark -->
+      <div class="app-brand">
+        <img src="/pagehound-mark.svg" alt="" class="brand-logo" aria-hidden="true" />
+      </div>
+
+      <!-- Top-right floating controls -->
+      <div class="header-controls">
+        <button class="library-btn" id="library-btn" title="Your library">Library</button>
+        <button class="claude-chip" id="claude-chip" data-status="off" title="Connect this tab to AI tools — click for setup instructions">Connect AI Tools</button>
+        <button class="about-btn" id="about-btn" title="About PageHound">?</button>
+      </div>
+
+      <!-- Side drawer backdrop -->
+      <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+
+      <!-- Side drawer -->
+      <aside class="drawer" id="drawer" hidden>
+        <div class="drawer-header">
+          <span class="drawer-title">Library</span>
+          <div class="drawer-actions">
+            <button class="drawer-action-btn" id="export-btn">Export</button>
+            <button class="drawer-action-btn" id="import-trigger-btn">Import</button>
+            <button class="drawer-close" id="drawer-close">✕</button>
+          </div>
         </div>
-      </header>
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tab="docs">Documents</button>
+          <button class="drawer-tab" data-tab="memories">Memories</button>
+          <button class="drawer-tab" data-tab="trash">Trash <span class="trash-badge" id="trash-badge" hidden></span></button>
+          <button class="drawer-tab" data-tab="snapshots">Snapshots</button>
+        </div>
+        <div class="drawer-body" id="drawer-body"></div>
+        <div class="drawer-footer">
+          <div class="storage-bar-label">
+            <span id="storage-used">–</span>
+            <span id="storage-quota">–</span>
+          </div>
+          <div class="storage-bar">
+            <div class="storage-bar-fill" id="storage-bar-fill"></div>
+          </div>
+        </div>
+      </aside>
+      <input type="file" id="import-file-input" accept=".json" style="display:none" />
 
       <!-- PDF viewer modal -->
       <div class="pdf-viewer-backdrop" id="pdf-viewer-backdrop" hidden>
@@ -36,7 +72,7 @@
       <div class="modal-backdrop" id="modal-backdrop" hidden>
         <div class="modal" role="dialog" aria-modal="true">
           <button class="modal-close" id="modal-close">✕</button>
-          <h2>PDF Search</h2>
+          <h2>PageHound</h2>
           <p class="modal-tagline">Your documents, your browser, your privacy.</p>
           <ul class="modal-list">
             <li><strong>Zero uploads</strong> — PDFs never leave your device</li>
@@ -46,6 +82,18 @@
             <li><strong>Page-level results</strong> — matched pages highlighted with passage preview</li>
           </ul>
           <p class="modal-model">Model: <code>all-MiniLM-L6-v2</code> (22 MB, downloaded once &amp; cached)</p>
+
+          <div class="modal-divider"></div>
+          <h3 class="modal-section-title">Use with Claude</h3>
+          <p class="modal-section-desc">Let Claude read and search your loaded PDFs via MCP — answers stay grounded in your documents.</p>
+          <ol class="modal-steps">
+            <li>Install Node.js 18+ and clone this repo</li>
+            <li>Register the bridge once:<br><code>claude mcp add pdf-search -- node bridge/src/cli.mjs</code></li>
+            <li>Run <code>claude</code> — the bridge starts automatically</li>
+            <li>Click <strong>Connect AI Tools</strong> above — chip turns green when ready</li>
+            <li>Ask Claude anything about your loaded PDFs</li>
+          </ol>
+          <p class="modal-note">Everything stays local — Claude reads your PDFs through the browser tab, no uploads.</p>
         </div>
       </div>
 
@@ -58,7 +106,8 @@
 
       <main class="library" id="library">
         <div class="empty-state" id="empty-state">
-          <p>Add a PDF below to get started</p>
+          <p class="empty-tagline">Search your PDFs — privately, on your device</p>
+          <p class="empty-hint">Add a PDF below to get started</p>
         </div>
       </main>
 
