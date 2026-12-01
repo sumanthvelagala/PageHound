@@ -36,6 +36,8 @@ htmlcov/
 # ── Browser / Node ───────────────────────────────────────────────────────────
 browser/node_modules/
 browser/dist/
+browser/.playwright-cache/
+browser/test-results/
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 .DS_Store

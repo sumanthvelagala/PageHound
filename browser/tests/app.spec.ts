@@ -1,11 +1,11 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Browser } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURE = path.join(__dirname, 'fixtures', 'sample.pdf');
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+// ── helpers ───────────────────────────────────────────────────────────────────
 async function uploadPDF(page: Page, filePath: string) {
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -14,7 +14,7 @@ async function uploadPDF(page: Page, filePath: string) {
   await fileChooser.setFiles(filePath);
 }
 
-async function waitForIndexed(page: Page, timeout = 60_000) {
+async function waitForIndexed(page: Page, timeout = 90_000) {
   // The library gets data-indexed="true" once all PDFs finish embedding
   await page.waitForFunction(
     () => document.getElementById('library')?.hasAttribute('data-indexed'),
@@ -22,7 +22,51 @@ async function waitForIndexed(page: Page, timeout = 60_000) {
   );
 }
 
-// ── tests ────────────────────────────────────────────────────────────────────
+/**
+ * Inject a mock embedder worker before the app script runs.
+ * Returns model_ready immediately and fake unit vectors — no ONNX download needed.
+ * Search results will be BM25-driven (fine for UI testing).
+ */
+async function injectMockEmbedder(page: Page) {
+  await page.addInitScript(() => {
+    const DIM = 384;
+    const OrigWorker = window.Worker;
+    // @ts-ignore
+    window.Worker = function (url: string | URL, opts?: WorkerOptions) {
+      if (String(url).includes('embedder')) {
+        let msgHandler: ((e: MessageEvent) => void) | null = null;
+        const mock = {
+          set onmessage(fn: (e: MessageEvent) => void) { msgHandler = fn; },
+          get onmessage() { return msgHandler; },
+          postMessage(data: { id: string; texts: string[] }) {
+            setTimeout(() => {
+              msgHandler?.({ data: { type: 'model_ready' } } as MessageEvent);
+              const embeddings = data.texts.map(() => Array.from({ length: DIM }, () => Math.random()));
+              msgHandler?.({ data: { type: 'embed_result', id: data.id, embeddings } } as MessageEvent);
+            }, 10);
+          },
+          terminate() {},
+          addEventListener() {},
+          removeEventListener() {},
+        };
+        return mock;
+      }
+      // @ts-ignore
+      return new OrigWorker(url, opts);
+    };
+  });
+}
+
+async function newIndexedPage(browser: Browser): Promise<Page> {
+  const page = await browser.newPage();
+  await injectMockEmbedder(page);
+  await page.goto('http://localhost:5173');
+  await uploadPDF(page, FIXTURE);
+  await waitForIndexed(page);
+  return page;
+}
+
+// ── app shell ─────────────────────────────────────────────────────────────────
 test.describe('app shell', () => {
   test('page title is PageHound', async ({ page }) => {
     await page.goto('/');
@@ -63,87 +107,88 @@ test.describe('app shell', () => {
       await expect(page.locator(`.drawer-tab:has-text("${tab}")`)).toBeVisible();
     }
   });
-});
 
-test.describe('PDF ingestion', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-  });
-
-  test('uploading a PDF removes the empty state', async ({ page }) => {
-    await uploadPDF(page, FIXTURE);
-    await expect(page.locator('#empty-state')).toBeHidden();
-  });
-
-  test('pdf count overlay appears during and after indexing', async ({ page }) => {
-    await uploadPDF(page, FIXTURE);
-    await expect(page.locator('#pdf-count')).toBeVisible();
-  });
-
-  test('a column appears in the library for the uploaded PDF', async ({ page }) => {
-    await uploadPDF(page, FIXTURE);
-    await expect(page.locator('.pdf-col')).toBeVisible();
-  });
-
-  test('PDF name is shown in the library column footer', async ({ page }) => {
-    await uploadPDF(page, FIXTURE);
-    await expect(page.locator('.pdf-col-footer')).toContainText('sample.pdf');
-  });
-});
-
-test.describe('search', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await uploadPDF(page, FIXTURE);
-    await waitForIndexed(page);
-  });
-
-  test('searching returns matched page cards', async ({ page }) => {
-    await page.fill('#search-input', 'attention');
-    await page.click('#ask-btn');
-    // Matched pages get the .matched class
-    await page.waitForSelector('.page-card.matched', { timeout: 20_000 });
-    expect(await page.locator('.page-card.matched').count()).toBeGreaterThan(0);
-  });
-
-  test('matched cards belong to the uploaded PDF column', async ({ page }) => {
-    await page.fill('#search-input', 'transformer');
-    await page.click('#ask-btn');
-    await page.waitForSelector('.page-card.matched', { timeout: 20_000 });
-    // The PDF column footer shows the filename
-    await expect(page.locator('.pdf-col-footer')).toContainText('sample.pdf');
-  });
-
-  test('pressing Enter triggers search', async ({ page }) => {
-    await page.fill('#search-input', 'neural network');
-    await page.press('#search-input', 'Enter');
-    await page.waitForSelector('.page-card.matched', { timeout: 20_000 });
-    expect(await page.locator('.page-card.matched').count()).toBeGreaterThan(0);
-  });
-});
-
-test.describe('library drawer — docs tab', () => {
-  test.beforeEach(async ({ page }) => {
-    await page.goto('/');
-    await uploadPDF(page, FIXTURE);
-    await waitForIndexed(page);
-    await page.click('#library-btn');
-  });
-
-  test('uploaded document appears in the Documents tab', async ({ page }) => {
-    await expect(page.locator('.drawer-item-name')).toContainText('sample.pdf');
-  });
-
-  test('document shows page count metadata', async ({ page }) => {
-    await expect(page.locator('.drawer-item-meta').first()).toBeVisible();
-  });
-});
-
-test.describe('claude chip', () => {
-  test('chip is visible and shows Connect AI Tools when bridge is not connected', async ({ page }) => {
+  test('claude chip is visible and off when bridge not connected', async ({ page }) => {
     await page.goto('/');
     const chip = page.locator('#claude-chip');
     await expect(chip).toBeVisible();
     await expect(chip).toHaveAttribute('data-status', 'off');
+  });
+});
+
+// ── PDF ingestion ─────────────────────────────────────────────────────────────
+test.describe('PDF ingestion', () => {
+  test('uploading a PDF removes the empty state', async ({ page }) => {
+    await page.goto('/');
+    await uploadPDF(page, FIXTURE);
+    await expect(page.locator('#empty-state')).toBeHidden();
+  });
+
+  test('pdf count overlay appears after upload', async ({ page }) => {
+    await page.goto('/');
+    await uploadPDF(page, FIXTURE);
+    await expect(page.locator('#pdf-count')).toBeVisible();
+  });
+
+  test('a column appears in the library', async ({ page }) => {
+    await page.goto('/');
+    await uploadPDF(page, FIXTURE);
+    await expect(page.locator('.pdf-col')).toBeVisible();
+  });
+
+  test('PDF name shown in column footer', async ({ page }) => {
+    await page.goto('/');
+    await uploadPDF(page, FIXTURE);
+    await expect(page.locator('.pdf-col-footer')).toContainText('sample.pdf');
+  });
+});
+
+// ── search + drawer — shared indexed page ─────────────────────────────────────
+// Upload + index once; all tests in this block share the same page to avoid
+// re-downloading the 22 MB ONNX model on every test.
+test.describe.serial('search and drawer (shared indexed page)', () => {
+  let sharedPage: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    sharedPage = await newIndexedPage(browser);
+  });
+
+  test.afterAll(async () => {
+    await sharedPage?.close();
+  });
+
+  // ── search ──────────────────────────────────────────────────────────────────
+  test('searching returns matched page cards', async () => {
+    await sharedPage.fill('#search-input', 'attention');
+    await sharedPage.click('#ask-btn');
+    await sharedPage.waitForSelector('.page-card.matched', { timeout: 20_000 });
+    expect(await sharedPage.locator('.page-card.matched').count()).toBeGreaterThan(0);
+  });
+
+  test('matched cards belong to the uploaded PDF column', async () => {
+    await sharedPage.fill('#search-input', 'transformer');
+    await sharedPage.click('#ask-btn');
+    await sharedPage.waitForSelector('.page-card.matched', { timeout: 20_000 });
+    await expect(sharedPage.locator('.pdf-col-footer')).toContainText('sample.pdf');
+  });
+
+  test('pressing Enter triggers search', async () => {
+    await sharedPage.fill('#search-input', 'neural network');
+    await sharedPage.press('#search-input', 'Enter');
+    await sharedPage.waitForSelector('.page-card.matched', { timeout: 20_000 });
+    expect(await sharedPage.locator('.page-card.matched').count()).toBeGreaterThan(0);
+  });
+
+  // ── drawer – docs tab ───────────────────────────────────────────────────────
+  test('uploaded document appears in the Documents tab', async () => {
+    await sharedPage.click('#library-btn');
+    await expect(sharedPage.locator('.drawer-item-name')).toContainText('sample.pdf');
+    await sharedPage.click('#drawer-close');
+  });
+
+  test('document shows page count metadata', async () => {
+    await sharedPage.click('#library-btn');
+    await expect(sharedPage.locator('.drawer-item-meta').first()).toBeVisible();
+    await sharedPage.click('#drawer-close');
   });
 });
