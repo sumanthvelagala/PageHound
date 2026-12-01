@@ -1120,13 +1120,17 @@ html, body {
 }
 .plan-check {
   flex-shrink: 0;
-  margin-top: 1px;
-  accent-color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--accent);
   cursor: pointer;
-  width: 14px;
-  height: 14px;
+  line-height: 1;
+  margin-top: 1px;
 }
-.plan-check:disabled { cursor: default; opacity: 0.5; }
+.plan-check:disabled { cursor: default; opacity: 0.4; }
+.plan-item.completed .plan-check { color: var(--green); cursor: default; }
 .plan-text {
   flex: 1;
   font-size: 12px;
@@ -1164,6 +1168,7 @@ html, body {
   padding-bottom: 14px;
 }
 .decision-item:last-child { padding-bottom: 0; }
+.decision-body { display: flex; flex-direction: column; }
 .decision-dot {
   position: absolute;
   left: -18px;
@@ -1266,6 +1271,7 @@ html, body {
   grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
+.scope-col { min-width: 0; }
 .scope-col-header {
   font-size: 10px;
   font-weight: 700;
@@ -1273,8 +1279,8 @@ html, body {
   text-transform: uppercase;
   margin-bottom: 7px;
 }
-.scope-in .scope-col-header  { color: var(--green); }
-.scope-out .scope-col-header { color: #e55; }
+.scope-col-header.scope-in  { color: var(--green); }
+.scope-col-header.scope-out { color: #e55; }
 .scope-item {
   font-size: 11px;
   color: var(--text);

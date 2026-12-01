@@ -1050,6 +1050,26 @@ async function renderSnapshotsTab() {
   renderGroup('Earlier', groups.older);
 }
 
+// ── Mermaid loader (CDN, once) ────────────────────────────────────────────────
+interface MermaidApi { initialize(opts: Record<string, unknown>): void; render(id: string, def: string): Promise<{ svg: string }>; }
+declare global { interface Window { mermaid?: MermaidApi; } }
+let mermaidLoading: Promise<MermaidApi> | null = null;
+function loadMermaid(): Promise<MermaidApi> {
+  if (!mermaidLoading) {
+    mermaidLoading = new Promise(resolve => {
+      if (window.mermaid) { resolve(window.mermaid); return; }
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js';
+      s.onload = () => {
+        window.mermaid!.initialize({ startOnLoad: false, theme: 'dark' });
+        resolve(window.mermaid!);
+      };
+      document.head.appendChild(s);
+    });
+  }
+  return mermaidLoading;
+}
+
 // ── project tab ───────────────────────────────────────────────────────────────
 async function renderProjectTab() {
   drawerBody.innerHTML = '';
@@ -1066,10 +1086,15 @@ async function renderProjectTab() {
   const card = document.createElement('div');
   card.className = 'project-overview-card';
   const nowItem = ctx.items.find(i => i.type === 'current');
+  const openPlans  = ctx.items.filter(i => i.type === 'plan' && !i.completedAt).length;
+  const totalPlans = ctx.items.filter(i => i.type === 'plan').length;
+  const countLine  = ctx.summary?.split('\n').pop() ?? '';
+  const planLabel  = totalPlans > 0 ? `p(${openPlans}/${totalPlans})` : '';
+  const otherCounts = countLine.replace(/p\(\d+\)/g, planLabel || '').replace(/\s*·\s*$/, '');
   card.innerHTML = `
     <div class="poc-id">${activeProjectId}</div>
     ${nowItem ? `<div class="poc-now">${nowItem.text}</div>` : ''}
-    <div class="poc-counts">${ctx.summary?.split('\n').pop() ?? ''}</div>
+    <div class="poc-counts">${otherCounts || countLine}</div>
   `;
   drawerBody.appendChild(card);
 
@@ -1101,10 +1126,11 @@ async function renderProjectTab() {
 
 async function renderProjectSubTab(container: HTMLElement, projectId: string, type: string) {
   container.innerHTML = '<p class="drawer-empty">Loading…</p>';
-  if (type === 'plan') { await renderPlansContent(container, projectId); return; }
-  if (type === 'decision') { await renderDecisionsContent(container, projectId); return; }
-  if (type === 'lesson') { await renderLessonsContent(container, projectId); return; }
+  if (type === 'plan')       { await renderPlansContent(container, projectId); return; }
+  if (type === 'decision')   { await renderDecisionsContent(container, projectId); return; }
+  if (type === 'lesson')     { await renderLessonsContent(container, projectId); return; }
   if (type === 'constraint') { await renderConstraintsContent(container, projectId); return; }
+  if (type === 'scope')      { await renderScopeContent(container, projectId); return; }
   await renderTypeContent(container, projectId, type);
 }
 
@@ -1117,14 +1143,36 @@ async function renderPlansContent(container: HTMLElement, projectId: string) {
   }
   const list = document.createElement('div');
   list.className = 'plan-list';
-  for (const item of ctx.items) {
+  // Open items first, then completed
+  const sorted = [...ctx.items].sort((a, b) => {
+    if (!!a.completedAt === !!b.completedAt) return a.createdAt - b.createdAt;
+    return a.completedAt ? 1 : -1;
+  });
+  for (const item of sorted) {
     const div = document.createElement('div');
     div.className = 'plan-item' + (item.completedAt ? ' completed' : '');
-    div.innerHTML = `
-      <span class="plan-check">${item.completedAt ? '✓' : '○'}</span>
-      <span class="plan-text">${item.text}</span>
-      ${item.completedAt ? `<span class="plan-date">${relativeTime(item.completedAt)}</span>` : ''}
-    `;
+    const check = document.createElement('button');
+    check.className = 'plan-check';
+    check.textContent = item.completedAt ? '✓' : '○';
+    check.title = item.completedAt ? 'Completed' : 'Mark complete';
+    if (!item.completedAt) {
+      check.addEventListener('click', async () => {
+        check.disabled = true;
+        await dbCompletePlanItem(item.id);
+        await renderPlansContent(container, projectId);
+      });
+    }
+    const text = document.createElement('span');
+    text.className = 'plan-text';
+    text.textContent = item.text;
+    div.appendChild(check);
+    div.appendChild(text);
+    if (item.completedAt) {
+      const date = document.createElement('span');
+      date.className = 'plan-date';
+      date.textContent = relativeTime(item.completedAt);
+      div.appendChild(date);
+    }
     list.appendChild(div);
   }
   container.appendChild(list);
@@ -1137,19 +1185,138 @@ async function renderDecisionsContent(container: HTMLElement, projectId: string)
     container.innerHTML = '<p class="drawer-empty">No decisions recorded yet.</p>';
     return;
   }
+
+  // Fetch all relations in parallel to find SUPERSEDES edges
+  const relationsMap = new Map<string, Awaited<ReturnType<typeof dbGetRelatedMemories>>>();
+  await Promise.all(ctx.items.map(async item => {
+    const rels = await dbGetRelatedMemories(item.id);
+    if (rels.length) relationsMap.set(item.id, rels);
+  }));
+
+  // Build set of IDs that have been superseded by another decision in this project
+  const supersededIds = new Set<string>();
+  for (const rels of relationsMap.values()) {
+    for (const r of rels) {
+      if (r.relationType === 'SUPERSEDES' && r.direction === 'outgoing') {
+        supersededIds.add(r.id);
+      }
+    }
+  }
+
   const timeline = document.createElement('div');
   timeline.className = 'decision-timeline';
   for (const item of ctx.items) {
+    const isSuperseded = supersededIds.has(item.id);
     const div = document.createElement('div');
-    div.className = 'decision-item';
-    div.innerHTML = `
-      <div class="decision-dot"></div>
-      <div class="decision-text">${item.text}</div>
-      <div class="decision-meta">${relativeTime(item.createdAt)}${item.tags.length ? ' · ' + item.tags.join(', ') : ''}</div>
-    `;
+    div.className = 'decision-item' + (isSuperseded ? ' superseded' : '');
+    const dot = document.createElement('div');
+    dot.className = 'decision-dot';
+    const body = document.createElement('div');
+    body.className = 'decision-body';
+    const text = document.createElement('div');
+    text.className = 'decision-text';
+    text.textContent = item.text;
+    const meta = document.createElement('div');
+    meta.className = 'decision-meta';
+    meta.textContent = relativeTime(item.createdAt) + (item.tags.length ? ' · ' + item.tags.join(', ') : '');
+    body.appendChild(text);
+    body.appendChild(meta);
+    // Chain links: show what this decision supersedes
+    const rels = relationsMap.get(item.id) ?? [];
+    const supersedes = rels.filter(r => r.relationType === 'SUPERSEDES' && r.direction === 'outgoing');
+    for (const rel of supersedes) {
+      const link = document.createElement('div');
+      link.className = 'decision-chain-link';
+      link.textContent = `↳ supersedes: ${rel.text.slice(0, 60)}${rel.text.length > 60 ? '…' : ''}`;
+      body.appendChild(link);
+    }
+    div.appendChild(dot);
+    div.appendChild(body);
     timeline.appendChild(div);
   }
   container.appendChild(timeline);
+
+  // Mermaid graph toggle
+  if (ctx.items.length > 1) {
+    const toggle = document.createElement('button');
+    toggle.className = 'graph-toggle';
+    toggle.textContent = 'Show decision graph';
+    let graphOpen = false;
+    const graphContainer = document.createElement('div');
+    graphContainer.className = 'graph-container';
+    graphContainer.hidden = true;
+    toggle.addEventListener('click', async () => {
+      graphOpen = !graphOpen;
+      toggle.textContent = graphOpen ? 'Hide graph' : 'Show decision graph';
+      graphContainer.hidden = !graphOpen;
+      if (graphOpen && !graphContainer.dataset['rendered']) {
+        graphContainer.innerHTML = '<p class="drawer-empty">Loading Mermaid…</p>';
+        try {
+          const mermaid = await loadMermaid();
+          let def = 'graph TD\n';
+          for (const item of ctx.items) {
+            const label = item.text.slice(0, 35).replace(/"/g, "'");
+            def += `  ${item.shortId}["${label}"]\n`;
+          }
+          for (const [fromId, rels] of relationsMap) {
+            const fromShort = fromId.slice(0, 8);
+            for (const r of rels) {
+              const toShort = r.id.slice(0, 8);
+              if (ctx.items.find(i => i.id === r.id)) {
+                def += `  ${fromShort} -->|${r.relationType}| ${toShort}\n`;
+              }
+            }
+          }
+          const id = 'ph-decision-graph-' + Date.now();
+          const { svg } = await mermaid.render(id, def);
+          graphContainer.innerHTML = svg;
+          graphContainer.dataset['rendered'] = '1';
+        } catch (e) {
+          graphContainer.innerHTML = `<p class="drawer-empty">Graph failed: ${String(e)}</p>`;
+        }
+      }
+    });
+    container.appendChild(toggle);
+    container.appendChild(graphContainer);
+  }
+}
+
+async function renderScopeContent(container: HTMLElement, projectId: string) {
+  const ctx = await dbGetProjectContext(projectId, 'scope');
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = '<p class="drawer-empty">No scope entries yet.</p>';
+    return;
+  }
+  for (const item of ctx.items) {
+    // Try to parse two-column format: lines prefixed with + / ✓ / ✗ / -
+    const lines = item.text.split('\n').map(l => l.trim()).filter(Boolean);
+    const inLines  = lines.filter(l => /^[+✓]|^in:/i.test(l)).map(l => l.replace(/^[+✓]|^in:\s*/i, '').trim());
+    const outLines = lines.filter(l => /^[-✗]|^out:/i.test(l)).map(l => l.replace(/^[-✗]|^out:\s*/i, '').trim());
+    if (inLines.length || outLines.length) {
+      const cols = document.createElement('div');
+      cols.className = 'scope-columns';
+      const inCol = document.createElement('div');
+      inCol.className = 'scope-col';
+      inCol.innerHTML = `<div class="scope-col-header scope-in">✓ In scope</div>` +
+        inLines.map(l => `<div class="scope-item scope-in">${l}</div>`).join('');
+      const outCol = document.createElement('div');
+      outCol.className = 'scope-col';
+      outCol.innerHTML = `<div class="scope-col-header scope-out">✗ Out of scope</div>` +
+        outLines.map(l => `<div class="scope-item scope-out">${l}</div>`).join('');
+      cols.appendChild(inCol);
+      cols.appendChild(outCol);
+      container.appendChild(cols);
+    } else {
+      const div = document.createElement('div');
+      div.className = 'type-card';
+      div.innerHTML = `
+        <div class="type-card-text">${item.text}</div>
+        <div class="type-card-meta">${relativeTime(item.createdAt)}${item.tags.length ? ' · ' + item.tags.join(', ') : ''}</div>
+      `;
+      container.appendChild(div);
+    }
+  }
 }
 
 async function renderTypeContent(container: HTMLElement, projectId: string, type: string) {
