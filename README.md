@@ -268,7 +268,8 @@ cd browser
 npm install
 npm run dev      # http://localhost:5173
 npm run build    # production build → dist/
-npm test         # 196 unit tests (vitest)
+npm test         # 224 unit tests (vitest)
+npm run test:e2e # 16 Playwright E2E tests (requires npm run dev running)
 npx tsx eval.ts  # browser pipeline eval (70 questions)
 ```
 
@@ -311,8 +312,15 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 | `chunker.ts` | Sliding window chunker (128 tokens, 32 overlap) — returns `{text, page}` pairs |
 | `rrf.ts` | Reciprocal Rank Fusion — 2:1 dense:BM25 weighting, k=60 |
 | `style.css` | All UI styles — dark/light mode, drawer, tabs, badges, storage bar |
-| `storage.test.ts` | Unit tests for all storage functions |
+| `storage.test.ts` | Unit tests for all storage functions (documents, memories, projects, snapshots, export/import) |
 | `mcpBridge.test.ts` | Unit tests for bridge dispatch — all 18 tools, arg validation, agent passthrough |
+
+### browser/tests/
+
+| File | Purpose |
+|---|---|
+| `app.spec.ts` | Playwright E2E — page load, PDF upload + indexing, search results, drawer/modal, Claude chip |
+| `fixtures/sample.pdf` | Minimal single-page PDF used as test fixture |
 
 ### bridge/src/
 
