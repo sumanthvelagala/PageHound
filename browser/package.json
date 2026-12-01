@@ -7,10 +7,12 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "@playwright/test": "^1.65.1",
     "dotenv": "^18.0.10",
     "openai": "^7.65.0",
     "typescript": "~7.0.2",

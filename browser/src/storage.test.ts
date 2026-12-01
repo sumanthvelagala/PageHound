@@ -9,7 +9,7 @@
  *   dbLoadAllMemories    — only returns alive (non-deleted) memories
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // ── OPFS mock ─────────────────────────────────────────────────────────────────
 // Must be set up before importing storage.ts so navigator.storage is available.
@@ -105,6 +105,12 @@ import {
   dbPruneOldSnapshots,
   dbCompletePlanItem,
   dbGetProjectContext,
+  dbSaveDocument,
+  dbDeleteDocument,
+  dbLoadAllDocuments,
+  dbStorageStats,
+  dbExport,
+  dbImport,
 } from './storage';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -1341,5 +1347,304 @@ describe('dbGetProjectContext — Tier 2 (with type)', () => {
     }));
     const result = await dbGetProjectContext('proj-x', 'architecture');
     expect(result.items[0].parentId).toBe('a1');
+  });
+});
+
+// ── dbSaveDocument ────────────────────────────────────────────────────────────
+describe('dbSaveDocument', () => {
+  beforeEach(resetLogs);
+
+  it('inserts into documents table with correct params', async () => {
+    await dbSaveDocument('key1', 'test.pdf', 5, 1024, [], [], new ArrayBuffer(0));
+    const q = findQuery('INSERT INTO documents');
+    expect(q).toBeDefined();
+    expect(q?.params).toContain('key1');
+    expect(q?.params).toContain('test.pdf');
+    expect(q?.params).toContain(5);
+    expect(q?.params).toContain(1024);
+  });
+
+  it('uses ON CONFLICT DO UPDATE so re-uploading the same file replaces it', async () => {
+    await dbSaveDocument('k', 'f.pdf', 1, 100, [], [], new ArrayBuffer(0));
+    const q = findQuery('INSERT INTO documents');
+    expect(q?.sql).toMatch(/ON CONFLICT.*DO UPDATE/s);
+  });
+
+  it('inserts one chunk row per chunk', async () => {
+    const chunks = [{ id: 'c1', text: 'hello', page: 1 }, { id: 'c2', text: 'world', page: 2 }];
+    await dbSaveDocument('k', 'f.pdf', 2, 100, chunks, [[0.1], [0.2]], new ArrayBuffer(0));
+    const inserts = sqlLog.filter(q => q.sql.includes('INSERT INTO chunks'));
+    expect(inserts).toHaveLength(2);
+    expect(inserts[0].params).toContain('c1');
+    expect(inserts[1].params).toContain('c2');
+  });
+
+  it('inserts one embedding row per chunk', async () => {
+    const chunks = [{ id: 'c1', text: 'hello', page: 1 }];
+    await dbSaveDocument('k', 'f.pdf', 1, 100, chunks, [[0.1, 0.2]], new ArrayBuffer(0));
+    const inserts = sqlLog.filter(q => q.sql.includes('INSERT INTO embeddings'));
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0].params[0]).toBe('c1');
+  });
+
+  it('runs everything in a transaction', async () => {
+    // transaction mock calls the fn — all inserts should appear in sqlLog
+    const chunks = [{ id: 'c1', text: 'txt', page: 1 }];
+    await dbSaveDocument('k', 'f.pdf', 1, 100, chunks, [[0.1]], new ArrayBuffer(0));
+    expect(findQuery('INSERT INTO documents')).toBeDefined();
+    expect(findQuery('INSERT INTO chunks')).toBeDefined();
+    expect(findQuery('INSERT INTO embeddings')).toBeDefined();
+  });
+
+  it('writes PDF bytes to OPFS', async () => {
+    await dbSaveDocument('key1', 'test.pdf', 1, 100, [], [], new ArrayBuffer(8));
+    expect(mockWrite).toHaveBeenCalled();
+  });
+});
+
+// ── dbDeleteDocument ──────────────────────────────────────────────────────────
+describe('dbDeleteDocument', () => {
+  beforeEach(resetLogs);
+
+  it('queries chunks by doc_key', async () => {
+    await dbDeleteDocument('key1');
+    const q = findQuery('SELECT id FROM chunks WHERE doc_key');
+    expect(q).toBeDefined();
+    expect(q?.params[0]).toBe('key1');
+  });
+
+  it('deletes chunks by doc_key', async () => {
+    await dbDeleteDocument('key1');
+    const q = findQuery('DELETE FROM chunks');
+    expect(q?.params[0]).toBe('key1');
+  });
+
+  it('deletes the document record', async () => {
+    await dbDeleteDocument('key1');
+    const q = findQuery('DELETE FROM documents');
+    expect(q?.params[0]).toBe('key1');
+  });
+
+  it('deletes embeddings when chunks exist', async () => {
+    mockQuery.mockImplementationOnce(async (sql: string, params: unknown[]) => {
+      sqlLog.push({ sql: sql.trim(), params });
+      return { rows: [{ id: 'c1' }, { id: 'c2' }] };
+    });
+    await dbDeleteDocument('key1');
+    const q = findQuery('DELETE FROM embeddings WHERE chunk_id IN');
+    expect(q).toBeDefined();
+  });
+
+  it('skips embeddings delete when no chunks', async () => {
+    // default mockQuery returns { rows: [] } — no chunks
+    await dbDeleteDocument('key1');
+    const q = findQuery('DELETE FROM embeddings WHERE chunk_id IN');
+    expect(q).toBeUndefined();
+  });
+
+  it('removes PDF file from OPFS using encoded filename', async () => {
+    mockPdfDir.removeEntry.mockClear();
+    await dbDeleteDocument('key1');
+    expect(mockPdfDir.removeEntry).toHaveBeenCalledWith(`${encodeURIComponent('key1')}.pdf`);
+  });
+});
+
+// ── dbLoadAllDocuments ────────────────────────────────────────────────────────
+describe('dbLoadAllDocuments', () => {
+  beforeEach(resetLogs);
+
+  it('queries documents ordered by created_at ASC', async () => {
+    await dbLoadAllDocuments();
+    const q = findQuery('SELECT * FROM documents');
+    expect(q?.sql).toContain('created_at ASC');
+  });
+
+  it('returns empty array when no documents', async () => {
+    const result = await dbLoadAllDocuments();
+    expect(result).toEqual([]);
+  });
+
+  it('fetches chunks for each document', async () => {
+    mockQuery
+      .mockImplementationOnce(async (sql: string, params: unknown[]) => {
+        sqlLog.push({ sql: sql.trim(), params });
+        return { rows: [{ key: 'k1', name: 'a.pdf', num_pages: 2, file_size: 500, created_at: 1000 }] };
+      })
+      .mockImplementationOnce(async (sql: string, params: unknown[]) => {
+        sqlLog.push({ sql: sql.trim(), params });
+        return { rows: [{ id: 'c1', text: 'hello', page: 1 }] };
+      })
+      .mockImplementationOnce(async (sql: string, params: unknown[]) => {
+        sqlLog.push({ sql: sql.trim(), params });
+        return { rows: [] }; // embeddings
+      });
+    const result = await dbLoadAllDocuments();
+    expect(result).toHaveLength(1);
+    expect(result[0].name).toBe('a.pdf');
+    expect(result[0].chunks).toHaveLength(1);
+    expect(result[0].chunks[0].id).toBe('c1');
+  });
+
+  it('maps column names to camelCase', async () => {
+    mockQuery
+      .mockImplementationOnce(async (sql: string, params: unknown[]) => {
+        sqlLog.push({ sql: sql.trim(), params });
+        return { rows: [{ key: 'k1', name: 'a.pdf', num_pages: 3, file_size: 2048, created_at: 5000 }] };
+      })
+      .mockImplementationOnce(async (sql: string, params: unknown[]) => {
+        sqlLog.push({ sql: sql.trim(), params });
+        return { rows: [] }; // no chunks
+      });
+    const result = await dbLoadAllDocuments();
+    expect(result[0].numPages).toBe(3);
+    expect(result[0].fileSize).toBe(2048);
+    expect(result[0].createdAt).toBe(5000);
+  });
+});
+
+// ── dbStorageStats ────────────────────────────────────────────────────────────
+describe('dbStorageStats', () => {
+  beforeEach(resetLogs);
+
+  it('returns usedBytes and quotaBytes from navigator.storage.estimate', async () => {
+    const result = await dbStorageStats();
+    expect(result.usedBytes).toBe(1024);
+    expect(result.quotaBytes).toBe(1_000_000);
+  });
+
+  it('defaults to 0 when estimate returns undefined values', async () => {
+    (navigator.storage.estimate as ReturnType<typeof vi.fn>).mockResolvedValueOnce({});
+    const result = await dbStorageStats();
+    expect(result.usedBytes).toBe(0);
+    expect(result.quotaBytes).toBe(0);
+  });
+});
+
+// ── dbExport ──────────────────────────────────────────────────────────────────
+describe('dbExport', () => {
+  let mockCreateObjectURL: ReturnType<typeof vi.fn>;
+  let mockRevokeObjectURL: ReturnType<typeof vi.fn>;
+  let mockAnchorClick: ReturnType<typeof vi.fn>;
+  let origCreate: typeof URL.createObjectURL;
+  let origRevoke: typeof URL.revokeObjectURL;
+
+  beforeEach(() => {
+    resetLogs();
+    origCreate = URL.createObjectURL;
+    origRevoke = URL.revokeObjectURL;
+    mockCreateObjectURL = vi.fn().mockReturnValue('blob:fake');
+    mockRevokeObjectURL = vi.fn();
+    URL.createObjectURL = mockCreateObjectURL;
+    URL.revokeObjectURL = mockRevokeObjectURL;
+    // stub document.createElement so the anchor click doesn't throw in Node
+    mockAnchorClick = vi.fn();
+    vi.stubGlobal('document', {
+      createElement: vi.fn().mockReturnValue({ href: '', download: '', click: mockAnchorClick }),
+    });
+  });
+
+  afterEach(() => {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    vi.unstubAllGlobals();
+  });
+
+  it('queries all four tables', async () => {
+    await dbExport();
+    expect(findQuery('SELECT * FROM documents')).toBeDefined();
+    expect(findQuery('SELECT id, doc_key, text, page FROM chunks')).toBeDefined();
+    expect(findQuery('SELECT * FROM embeddings')).toBeDefined();
+    expect(findQuery('SELECT * FROM memories')).toBeDefined();
+  });
+
+  it('creates a JSON Blob and passes it to URL.createObjectURL', async () => {
+    await dbExport();
+    expect(mockCreateObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    const blob: Blob = mockCreateObjectURL.mock.calls[0][0];
+    expect(blob.type).toBe('application/json');
+  });
+
+  it('revokes the object URL after triggering download', async () => {
+    await dbExport();
+    expect(mockRevokeObjectURL).toHaveBeenCalledWith('blob:fake');
+  });
+
+  it('payload contains version 1', async () => {
+    await dbExport();
+    const blob: Blob = mockCreateObjectURL.mock.calls[0][0];
+    const text = await blob.text();
+    const payload = JSON.parse(text);
+    expect(payload.version).toBe(1);
+    expect(typeof payload.exportedAt).toBe('number');
+  });
+});
+
+// ── dbImport ──────────────────────────────────────────────────────────────────
+describe('dbImport', () => {
+  beforeEach(resetLogs);
+
+  function makeFile(payload: object) {
+    return new File([JSON.stringify(payload)], 'backup.json', { type: 'application/json' });
+  }
+
+  it('throws when version is not 1', async () => {
+    await expect(dbImport(makeFile({ version: 2 }))).rejects.toThrow('Unsupported backup version');
+  });
+
+  it('inserts documents from payload', async () => {
+    const f = makeFile({
+      version: 1,
+      documents: [{ key: 'k1', name: 'a.pdf', num_pages: 1, file_size: 100, created_at: 1000 }],
+      chunks: [], embeddings: [], memories: [],
+    });
+    await dbImport(f);
+    const q = findQuery('INSERT INTO documents');
+    expect(q).toBeDefined();
+    expect(q?.params).toContain('k1');
+    expect(q?.params).toContain('a.pdf');
+  });
+
+  it('inserts chunks from payload', async () => {
+    const f = makeFile({
+      version: 1,
+      documents: [],
+      chunks: [{ id: 'c1', doc_key: 'k1', text: 'hello', page: 1 }],
+      embeddings: [], memories: [],
+    });
+    await dbImport(f);
+    const q = findQuery('INSERT INTO chunks');
+    expect(q).toBeDefined();
+    expect(q?.params).toContain('c1');
+  });
+
+  it('inserts memories and returns count', async () => {
+    const vec = btoa(String.fromCharCode(...new Uint8Array(8)));
+    const f = makeFile({
+      version: 1,
+      documents: [], chunks: [], embeddings: [],
+      memories: [
+        { id: 'm1', text: 'first',  vector: vec, tags: '', created_at: 1000 },
+        { id: 'm2', text: 'second', vector: vec, tags: '', created_at: 2000 },
+      ],
+    });
+    const count = await dbImport(f);
+    expect(count).toBe(2);
+    const queries = sqlLog.filter(q => q.sql.includes('INSERT INTO memories'));
+    expect(queries).toHaveLength(2);
+  });
+
+  it('handles missing arrays gracefully (no crash)', async () => {
+    await expect(dbImport(makeFile({ version: 1 }))).resolves.toBe(0);
+  });
+
+  it('uses ON CONFLICT DO NOTHING for idempotent re-import', async () => {
+    const f = makeFile({
+      version: 1,
+      documents: [{ key: 'k1', name: 'a.pdf', num_pages: 1, file_size: 100, created_at: 1000 }],
+      chunks: [], embeddings: [], memories: [],
+    });
+    await dbImport(f);
+    const q = findQuery('INSERT INTO documents');
+    expect(q?.sql).toContain('ON CONFLICT DO NOTHING');
   });
 });

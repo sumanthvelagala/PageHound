@@ -25,4 +25,7 @@ export default defineConfig({
       'Cross-Origin-Opener-Policy': 'same-origin',
     },
   },
+  test: {
+    exclude: ['tests/**', 'node_modules/**'],
+  },
 });

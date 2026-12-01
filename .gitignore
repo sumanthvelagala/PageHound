@@ -12,6 +12,7 @@ test_lease.py
 test_papers.py
 test_prompt.py
 tests/
+!browser/tests/
 
 # ── Python ───────────────────────────────────────────────────────────────────
 __pycache__/
