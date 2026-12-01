@@ -808,7 +808,8 @@ claudeChip.title = CHIP_TOOLTIP.off;
 if (loadPref()) mcp.enable();
 
 // ── drawer ────────────────────────────────────────────────────────────────────
-let activeTab: 'docs' | 'memories' | 'trash' | 'snapshots' = 'docs';
+let activeTab: 'docs' | 'memories' | 'trash' | 'snapshots' | 'project' = 'docs';
+let activeProjectSubTab = 'plan';
 
 function formatBytes(b: number): string {
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
@@ -844,7 +845,8 @@ async function refreshDrawer() {
   if (activeTab === 'docs') renderDocsTab();
   else if (activeTab === 'memories') renderMemoriesTab();
   else if (activeTab === 'trash') renderTrashTab();
-  else renderSnapshotsTab();
+  else if (activeTab === 'snapshots') renderSnapshotsTab();
+  else renderProjectTab();
 }
 
 function renderDocsTab() {
@@ -1048,6 +1050,165 @@ async function renderSnapshotsTab() {
   renderGroup('Earlier', groups.older);
 }
 
+// ── project tab ───────────────────────────────────────────────────────────────
+async function renderProjectTab() {
+  drawerBody.innerHTML = '';
+  if (!activeProjectId) {
+    drawerBody.innerHTML = '<p class="drawer-empty">No project selected.<br>Use <strong>set_project</strong> via Claude to activate one.</p>';
+    return;
+  }
+
+  drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
+  const ctx = await dbGetProjectContext(activeProjectId);
+  drawerBody.innerHTML = '';
+
+  // Overview card
+  const card = document.createElement('div');
+  card.className = 'project-overview-card';
+  const nowItem = ctx.items.find(i => i.type === 'current');
+  card.innerHTML = `
+    <div class="poc-id">${activeProjectId}</div>
+    ${nowItem ? `<div class="poc-now">${nowItem.text}</div>` : ''}
+    <div class="poc-counts">${ctx.summary?.split('\n').pop() ?? ''}</div>
+  `;
+  drawerBody.appendChild(card);
+
+  // Sub-tabs
+  const subtabs = document.createElement('div');
+  subtabs.className = 'project-subtabs';
+  const SUBTAB_TYPES = ['plan', 'decision', 'architecture', 'scope', 'lesson', 'constraint'] as const;
+  for (const st of SUBTAB_TYPES) {
+    const btn = document.createElement('button');
+    btn.className = 'project-subtab' + (activeProjectSubTab === st ? ' active' : '');
+    btn.textContent = st.charAt(0).toUpperCase() + st.slice(1);
+    btn.addEventListener('click', () => {
+      activeProjectSubTab = st;
+      subtabs.querySelectorAll('.project-subtab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      content.innerHTML = '';
+      renderProjectSubTab(content, activeProjectId!, st);
+    });
+    subtabs.appendChild(btn);
+  }
+  drawerBody.appendChild(subtabs);
+
+  const content = document.createElement('div');
+  content.className = 'project-content';
+  drawerBody.appendChild(content);
+
+  renderProjectSubTab(content, activeProjectId, activeProjectSubTab);
+}
+
+async function renderProjectSubTab(container: HTMLElement, projectId: string, type: string) {
+  container.innerHTML = '<p class="drawer-empty">Loading…</p>';
+  if (type === 'plan') { await renderPlansContent(container, projectId); return; }
+  if (type === 'decision') { await renderDecisionsContent(container, projectId); return; }
+  if (type === 'lesson') { await renderLessonsContent(container, projectId); return; }
+  if (type === 'constraint') { await renderConstraintsContent(container, projectId); return; }
+  await renderTypeContent(container, projectId, type);
+}
+
+async function renderPlansContent(container: HTMLElement, projectId: string) {
+  const ctx = await dbGetProjectContext(projectId, 'plan');
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = '<p class="drawer-empty">No plan items yet.</p>';
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'plan-list';
+  for (const item of ctx.items) {
+    const div = document.createElement('div');
+    div.className = 'plan-item' + (item.completedAt ? ' completed' : '');
+    div.innerHTML = `
+      <span class="plan-check">${item.completedAt ? '✓' : '○'}</span>
+      <span class="plan-text">${item.text}</span>
+      ${item.completedAt ? `<span class="plan-date">${relativeTime(item.completedAt)}</span>` : ''}
+    `;
+    list.appendChild(div);
+  }
+  container.appendChild(list);
+}
+
+async function renderDecisionsContent(container: HTMLElement, projectId: string) {
+  const ctx = await dbGetProjectContext(projectId, 'decision');
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = '<p class="drawer-empty">No decisions recorded yet.</p>';
+    return;
+  }
+  const timeline = document.createElement('div');
+  timeline.className = 'decision-timeline';
+  for (const item of ctx.items) {
+    const div = document.createElement('div');
+    div.className = 'decision-item';
+    div.innerHTML = `
+      <div class="decision-dot"></div>
+      <div class="decision-text">${item.text}</div>
+      <div class="decision-meta">${relativeTime(item.createdAt)}${item.tags.length ? ' · ' + item.tags.join(', ') : ''}</div>
+    `;
+    timeline.appendChild(div);
+  }
+  container.appendChild(timeline);
+}
+
+async function renderTypeContent(container: HTMLElement, projectId: string, type: string) {
+  const ctx = await dbGetProjectContext(projectId, type);
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = `<p class="drawer-empty">No ${type} entries yet.</p>`;
+    return;
+  }
+  for (const item of ctx.items) {
+    const div = document.createElement('div');
+    div.className = 'type-card';
+    div.innerHTML = `
+      <div class="type-card-text">${item.text}</div>
+      <div class="type-card-meta">${relativeTime(item.createdAt)}${item.tags.length ? ' · ' + item.tags.join(', ') : ''}</div>
+    `;
+    container.appendChild(div);
+  }
+}
+
+async function renderLessonsContent(container: HTMLElement, projectId: string) {
+  const ctx = await dbGetProjectContext(projectId, 'lesson');
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = '<p class="drawer-empty">No lessons recorded yet.</p>';
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'lesson-list';
+  ctx.items.forEach((item, i) => {
+    const div = document.createElement('div');
+    div.className = 'lesson-item';
+    div.innerHTML = `
+      <span class="lesson-num">${i + 1}</span>
+      <span class="lesson-text">${item.text}</span>
+    `;
+    list.appendChild(div);
+  });
+  container.appendChild(list);
+}
+
+async function renderConstraintsContent(container: HTMLElement, projectId: string) {
+  const ctx = await dbGetProjectContext(projectId, 'constraint');
+  container.innerHTML = '';
+  if (!ctx.items.length) {
+    container.innerHTML = '<p class="drawer-empty">No constraints recorded yet.</p>';
+    return;
+  }
+  for (const item of ctx.items) {
+    const div = document.createElement('div');
+    div.className = 'constraint-card';
+    div.innerHTML = `
+      <div class="type-card-text">${item.text}</div>
+      <div class="type-card-meta">${relativeTime(item.createdAt)}${item.tags.length ? ' · ' + item.tags.join(', ') : ''}</div>
+    `;
+    container.appendChild(div);
+  }
+}
+
 libraryBtn.addEventListener('click', openDrawer);
 drawerClose.addEventListener('click', closeDrawer);
 drawerBackdrop.addEventListener('click', closeDrawer);
@@ -1056,7 +1217,7 @@ document.querySelectorAll('.drawer-tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
-    activeTab = (tab as HTMLElement).dataset['tab'] as 'docs' | 'memories' | 'trash' | 'snapshots';
+    activeTab = (tab as HTMLElement).dataset['tab'] as 'docs' | 'memories' | 'trash' | 'snapshots' | 'project';
     refreshDrawer();
   });
 });

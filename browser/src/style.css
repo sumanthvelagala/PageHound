@@ -1043,3 +1043,277 @@ html, body {
   transition: width 0.4s;
   min-width: 2px;
 }
+
+/* ── project tab ─────────────────────────────────────────────────────────────── */
+
+/* overview card */
+.project-overview-card {
+  background: linear-gradient(135deg, rgba(255,212,59,0.10), rgba(255,212,59,0.03));
+  border: 1px solid rgba(255,212,59,0.28);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.poc-id {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+.poc-now {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 5px;
+}
+.poc-counts {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* sub-tabs */
+.project-subtabs {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-wrap: wrap;
+}
+.project-subtabs::-webkit-scrollbar { display: none; }
+.project-subtab {
+  flex-shrink: 0;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.project-subtab.active {
+  color: var(--accent);
+  background: rgba(255,212,59,0.09);
+  border-color: rgba(255,212,59,0.22);
+}
+.project-subtab:hover:not(.active) {
+  color: var(--text);
+  background: var(--surface2);
+}
+
+.project-content { padding-top: 2px; }
+
+/* plan checklist */
+.plan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border);
+}
+.plan-check {
+  flex-shrink: 0;
+  margin-top: 1px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  width: 14px;
+  height: 14px;
+}
+.plan-check:disabled { cursor: default; opacity: 0.5; }
+.plan-text {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.4;
+}
+.plan-item.completed .plan-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.plan-date {
+  font-size: 10px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  padding-top: 1px;
+}
+
+/* decision timeline */
+.decision-timeline {
+  position: relative;
+  padding-left: 18px;
+  margin-bottom: 10px;
+}
+.decision-timeline::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--border-mid);
+}
+.decision-item {
+  position: relative;
+  padding-bottom: 14px;
+}
+.decision-item:last-child { padding-bottom: 0; }
+.decision-dot {
+  position: absolute;
+  left: -18px;
+  top: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  z-index: 1;
+}
+.decision-item.superseded .decision-dot {
+  background: var(--text-muted);
+  box-shadow: 0 0 0 1.5px var(--text-muted);
+}
+.decision-text {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.4;
+  margin-bottom: 2px;
+}
+.decision-item.superseded .decision-text {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.decision-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.decision-chain-link {
+  color: var(--accent);
+  opacity: 0.75;
+  font-style: italic;
+}
+
+/* decision graph */
+.graph-toggle {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--accent);
+  background: none;
+  border: 1px solid rgba(255,212,59,0.28);
+  border-radius: 6px;
+  padding: 4px 11px;
+  cursor: pointer;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  transition: background 0.15s;
+}
+.graph-toggle:hover { background: rgba(255,212,59,0.08); }
+.graph-container {
+  margin-top: 10px;
+  padding: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', monospace;
+  color: var(--text);
+  line-height: 1.65;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+/* architecture / scope generic card */
+.type-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.type-card-text {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.type-card-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 5px;
+}
+.arch-badge {
+  display: inline-block;
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255,212,59,0.14);
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  margin-bottom: 5px;
+}
+
+/* scope two-column layout */
+.scope-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.scope-col-header {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 7px;
+}
+.scope-in .scope-col-header  { color: var(--green); }
+.scope-out .scope-col-header { color: #e55; }
+.scope-item {
+  font-size: 11px;
+  color: var(--text);
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  line-height: 1.4;
+}
+
+/* lessons numbered list */
+.lesson-list { }
+.lesson-item {
+  display: flex;
+  gap: 9px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border);
+  align-items: flex-start;
+}
+.lesson-num {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 18px;
+  font-variant-numeric: tabular-nums;
+  padding-top: 1px;
+}
+.lesson-text {
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+/* constraint cards */
+.constraint-card {
+  border-left: 3px solid var(--accent);
+  background: rgba(255,212,59,0.05);
+  border-radius: 0 8px 8px 0;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--text);
+  line-height: 1.45;
+}
