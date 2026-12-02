@@ -165,12 +165,88 @@ function argsortDesc(arr: number[]): number[] {
 }
 
 // ── main ──────────────────────────────────────────────────────────────────────
+// ── chunk sweep helpers ───────────────────────────────────────────────────────
+const SWEEP_CONFIGS = [
+  { tokenLimit:  64, overlap: 16, label: ' 64/16' },
+  { tokenLimit:  96, overlap: 24, label: ' 96/24' },
+  { tokenLimit: 128, overlap: 32, label: '128/32 (current)' },
+  { tokenLimit: 128, overlap: 64, label: '128/64 (more overlap)' },
+] as const;
+
+async function runConfig(
+  embedder: Awaited<ReturnType<typeof pipeline>>,
+  papers: string[],
+  tokenLimit: number,
+  overlap: number,
+): Promise<{ hybrid10: number; total: number }> {
+  type Doc = { text: string; idx: number };
+  const corpus: IndexedChunk[] = [];
+
+  for (const paper of papers) {
+    const { words, boundaries } = await extractPDF(join(PAPERS_DIR, paper));
+    const chunks = chunkWords(words, boundaries, tokenLimit, overlap);
+    for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+      const batch = chunks.slice(i, i + BATCH_SIZE);
+      const embs  = await embedBatch(embedder, batch.map(c => c.text));
+      for (let j = 0; j < batch.length; j++) {
+        corpus.push({ text: batch[j].text, page: batch[j].page, pdfId: paper, embedding: embs[j] });
+      }
+    }
+  }
+
+  const db = await create({ schema: { text: 'string', idx: 'number' } as const });
+  await insertMultiple(db, corpus.map((c, i): Doc => ({ text: c.text, idx: i })));
+
+  let hybrid10 = 0;
+  for (const [question, keyword, pdfId] of CASES) {
+    const kw = keyword.toLowerCase();
+    const [queryEmb] = await embedBatch(embedder, [question]);
+    const pool = 50;
+    const sims      = corpus.map(c => dot(c.embedding, queryEmb));
+    const denseOrder = argsortDesc(sims).slice(0, pool);
+    const denseRank  = new Map(denseOrder.map((idx, rank) => [idx, rank]));
+    const bm25Res    = await search(db, { term: question, properties: ['text'], limit: pool, threshold: 1 });
+    const bm25Rank   = new Map(bm25Res.hits.map((h, rank) => [(h.document as Doc).idx, rank]));
+    const fused      = new Map<number, number>();
+    for (const [idx, rank] of denseRank) fused.set(idx, (fused.get(idx) ?? 0) + 2.0 / (RRF_K + rank + 1));
+    for (const [idx, rank] of bm25Rank)  fused.set(idx, (fused.get(idx) ?? 0) + 1.0 / (RRF_K + rank + 1));
+    const top10 = [...fused.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([idx]) => corpus[idx]);
+    if (top10.some(c => c.text.toLowerCase().includes(kw) && c.pdfId === pdfId)) hybrid10++;
+  }
+  return { hybrid10, total: CASES.length };
+}
+
 async function main() {
+  const sweep = process.argv.includes('--chunk-sweep');
+
   // 1. load model
   process.stdout.write('Loading all-MiniLM-L6-v2 (q8)…');
   const embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', { dtype: 'q8' });
   console.log(' done');
 
+  // ── chunk sweep mode ────────────────────────────────────────────────────────
+  if (sweep) {
+    const papers = [
+      'attention_is_all_you_need.pdf','bert.pdf','clip.pdf','ddpm.pdf',
+      'dpr.pdf','gan.pdf','gpt3.pdf','instruct_gpt.pdf','lora.pdf',
+      'rag_lewis.pdf','resnet.pdf','scibert.pdf','t5.pdf','vit.pdf','word2vec.pdf',
+    ];
+    console.log('\nChunk sweep — Hybrid RRF R@10 over all 70 questions\n');
+    console.log(`${'Config'.padEnd(24)} ${'R@10'.padStart(6)}  ${'Hits'.padStart(8)}  Chunks`);
+    console.log('-'.repeat(55));
+    for (const cfg of SWEEP_CONFIGS) {
+      process.stdout.write(`  ${cfg.label.padEnd(22)}`);
+      // count chunks for first paper to give an estimate
+      const { words, boundaries } = await extractPDF(join(PAPERS_DIR, papers[0]));
+      const sample = chunkWords(words, boundaries, cfg.tokenLimit, cfg.overlap).length;
+      const { hybrid10, total } = await runConfig(embedder, papers, cfg.tokenLimit, cfg.overlap);
+      console.log(`  ${(hybrid10 / total * 100).toFixed(1).padStart(5)}%   ${hybrid10}/${total}   ~${sample * papers.length} est.`);
+    }
+    console.log('-'.repeat(55));
+    return;
+  }
+
+  // ── normal eval mode ────────────────────────────────────────────────────────
   // 2. ingest all papers
   const papers = [
     'attention_is_all_you_need.pdf','bert.pdf','clip.pdf','ddpm.pdf',
