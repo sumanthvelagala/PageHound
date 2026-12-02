@@ -1534,8 +1534,8 @@ describe('dbExport', () => {
     origRevoke = URL.revokeObjectURL;
     mockCreateObjectURL = vi.fn().mockReturnValue('blob:fake');
     mockRevokeObjectURL = vi.fn();
-    URL.createObjectURL = mockCreateObjectURL;
-    URL.revokeObjectURL = mockRevokeObjectURL;
+    URL.createObjectURL = mockCreateObjectURL as unknown as typeof URL.createObjectURL;
+    URL.revokeObjectURL = mockRevokeObjectURL as unknown as typeof URL.revokeObjectURL;
     // stub document.createElement so the anchor click doesn't throw in Node
     mockAnchorClick = vi.fn();
     vi.stubGlobal('document', {
