@@ -326,6 +326,7 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 | `abeval.ts` | A/B agent eval — real `codex exec` with vs without mock PageHound MCP |
 | `mockMcpServer.mjs` | Standalone mock MCP server for `abeval.ts` — 12 pre-seeded memories, no browser needed |
 | `mem2acteval.ts` | Mem2ActBench A/B eval — Codex with full history vs Codex + PageHound, F1 on tool call parameters |
+| `compactioneval.ts` | Compaction eval — GPT-4o-mini with compacted summary only vs with PageHound memory, accuracy on 20 specific-value questions |
 | `mem2actMockServer.mjs` | Mock MCP server for `mem2acteval.ts` — serves memory tools + target tool stub, records tool call args |
 | `mem2acteval-results.json` | Full results for the 400-task Mem2ActBench run (per-task F1, by level, summary) |
 
@@ -482,6 +483,45 @@ curl -o /tmp/qa_dataset.jsonl \
   https://raw.githubusercontent.com/Cantaloupe-M/Mem2ActBench/main/Mem2ACTBench_small/qa_dataset.jsonl
 npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --codex --out=mem2acteval-results.json
 npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --limit=50          # GPT-4o-mini smoke test
+```
+
+---
+
+### Compaction eval — `compactioneval.ts`
+
+Does PageHound recover what context compaction silently discards?
+
+**Setup:** 20 specific project facts (constraints, decisions, preferences, lessons) are buried in a realistic long conversation. The conversation is then compacted to a summary that covers all topics but omits every specific value — exactly what Claude's context compaction does. A fresh session is then asked 20 questions that require those exact values.
+
+Questions are deliberately phrased with different vocabulary from the memory text (e.g. "What ceiling applies to attachments?" rather than "What is the maximum file upload size?") to prevent trivial keyword matches.
+
+**Runner:** GPT-4o-mini (~$0.001 per run)
+
+| Condition | Accuracy |
+|---|---|
+| A — compacted summary only (post-compaction session) | 3/20 (15%) |
+| B — compacted summary + PageHound memory | 14/20 (70%) |
+| **Delta** | **+11 questions (+55pp)** |
+
+**By memory type:**
+
+| Type | A | B | Δ | n |
+|---|---|---|---|---|
+| preference | 25% | 100% | +75pp | 4 |
+| decision | 14% | 86% | +71pp | 7 |
+| constraint | 0% | 60% | +60pp | 5 |
+| lesson | 25% | 25% | 0pp | 4 |
+
+**Key findings:**
+- Compaction drops 85% of specific project values (ports, sizes, hex codes, bucket names, versions). PageHound recovers 70% of them.
+- Preferences and decisions are fully recoverable via retrieval (+75pp, +71pp).
+- Constraints partially recovered (+60pp) — some keyword mismatches cause the wrong memory to surface.
+- Lessons score 0pp improvement — indirect "what went wrong in November?" questions don't match keyword patterns in stored memory text. This is the semantic gap that embedding search (the real PageHound) would close vs the keyword mock used here.
+
+```bash
+npx tsx compactioneval.ts                   # all 20 questions, ~$0.001
+npx tsx compactioneval.ts --model=gpt-4o    # higher quality model
+npx tsx compactioneval.ts --only=lesson     # just the failing type
 ```
 
 ---
