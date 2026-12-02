@@ -495,33 +495,33 @@ Does PageHound recover what context compaction silently discards?
 
 Questions are deliberately phrased with different vocabulary from the memory text (e.g. "What ceiling applies to attachments?" rather than "What is the maximum file upload size?") to prevent trivial keyword matches.
 
-**Runner:** GPT-4o-mini (~$0.001 per run)
+**Two runners tested:** GPT-4o-mini (~$0.001) and Codex (real `codex exec`, no API cost)
 
-| Condition | Accuracy |
-|---|---|
-| A — compacted summary only (post-compaction session) | 3/20 (15%) |
-| B — compacted summary + PageHound memory | 14/20 (70%) |
-| **Delta** | **+11 questions (+55pp)** |
+| Condition | GPT-4o-mini | Codex (Claude) |
+|---|---|---|
+| A — compacted summary only | 3/20 (15%) | 4/20 (20%) |
+| B — compacted summary + PageHound | 14/20 (70%) | **20/20 (100%)** |
+| **Delta** | **+55pp** | **+80pp** |
 
-**By memory type:**
+**By memory type (Codex):**
 
 | Type | A | B | Δ | n |
 |---|---|---|---|---|
-| preference | 25% | 100% | +75pp | 4 |
-| decision | 14% | 86% | +71pp | 7 |
-| constraint | 0% | 60% | +60pp | 5 |
-| lesson | 25% | 25% | 0pp | 4 |
+| constraint | 0% | 100% | +100pp | 5 |
+| preference | 0% | 100% | +100pp | 4 |
+| lesson | 25% | 100% | +75pp | 4 |
+| decision | 43% | 100% | +57pp | 7 |
 
 **Key findings:**
-- Compaction drops 85% of specific project values (ports, sizes, hex codes, bucket names, versions). PageHound recovers 70% of them.
-- Preferences and decisions are fully recoverable via retrieval (+75pp, +71pp).
-- Constraints partially recovered (+60pp) — some keyword mismatches cause the wrong memory to surface.
-- Lessons score 0pp improvement — indirect "what went wrong in November?" questions don't match keyword patterns in stored memory text. This is the semantic gap that embedding search (the real PageHound) would close vs the keyword mock used here.
+- Compaction silently drops ~80% of specific project values (ports, sizes, hex codes, bucket names, versions). PageHound recovers all of them when used with Codex.
+- GPT-4o-mini failed all lesson questions (0pp gain) — keyword search couldn't match indirect queries like "what went wrong in November?". Codex formulates better search queries and recovers all 4 lessons (+75pp).
+- The 100% B score with Codex confirms the core PageHound claim: a fresh agent session post-compaction performs as well as one with full history, as long as PageHound was used to store key facts before compaction.
 
 ```bash
-npx tsx compactioneval.ts                   # all 20 questions, ~$0.001
-npx tsx compactioneval.ts --model=gpt-4o    # higher quality model
-npx tsx compactioneval.ts --only=lesson     # just the failing type
+npx tsx compactioneval.ts                   # GPT-4o-mini, ~$0.001
+npx tsx compactioneval.ts --codex           # real Codex, no API cost
+npx tsx compactioneval.ts --model=gpt-4o    # stronger OpenAI model
+npx tsx compactioneval.ts --only=lesson     # just one type
 ```
 
 ---

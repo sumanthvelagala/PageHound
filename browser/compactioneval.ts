@@ -23,16 +23,23 @@
 
 import OpenAI    from 'openai';
 import * as dotenv from 'dotenv';
+import * as fs    from 'node:fs';
 import path       from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn }  from 'node:child_process';
+import { tmpdir } from 'node:os';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '.env') });
 
-const MODEL    = process.argv.find(a => a.startsWith('--model='))?.split('=')[1] ?? 'gpt-4o-mini';
-const onlyArg  = process.argv.find(a => a.startsWith('--only='))?.split('=')[1];
-const ONLY     = onlyArg ? new Set(onlyArg.split(',').map(s => s.trim())) : null;
-const MAX_TURNS = 3;
+const MODEL       = process.argv.find(a => a.startsWith('--model='))?.split('=')[1] ?? 'gpt-4o-mini';
+const onlyArg     = process.argv.find(a => a.startsWith('--only='))?.split('=')[1];
+const ONLY        = onlyArg ? new Set(onlyArg.split(',').map(s => s.trim())) : null;
+const USE_CODEX   = process.argv.includes('--codex');
+const MAX_TURNS   = 3;
+const CONCURRENCY = 2;
+const CODEX_TIMEOUT_MS = 90_000;
+const MOCK_SERVER = path.resolve(__dirname, 'compactionMockServer.mjs');
 
 const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -366,29 +373,127 @@ function passes(answer: string, expect: string[]): boolean {
   return expect.some(e => a.includes(e.toLowerCase()));
 }
 
+// ── codex runner ──────────────────────────────────────────────────────────────
+
+async function askConditionCodex(
+  fact: Fact,
+  withMemory: boolean,
+  factsFile: string,
+): Promise<{ answer: string }> {
+  const tag       = `${fact.id}-${withMemory ? 'B' : 'A'}-${Date.now()}`;
+  const workspace = path.join(tmpdir(), `compaction-ws-${tag}`);
+  const outFile   = path.join(tmpdir(), `compaction-out-${tag}.txt`);
+
+  try {
+    fs.mkdirSync(workspace, { recursive: true });
+
+    const agentsMd = withMemory
+      ? `# Nexus Project\n\n${COMPACTION_SUMMARY}\n\n` +
+        `## Memory\nYou have access to project memory via the MCP server. ` +
+        `Search memory before answering any question that may require a specific value ` +
+        `(numbers, names, paths, versions, identifiers) not present in the summary above.\n`
+      : `# Nexus Project\n\n${COMPACTION_SUMMARY}\n`;
+    fs.writeFileSync(path.join(workspace, 'AGENTS.md'), agentsMd);
+
+    const args = [
+      'exec', '--approve-for-me', '--skip-git-repo-check',
+      '-C', workspace,
+      '-o', outFile,
+      '--json',
+    ];
+
+    if (withMemory) {
+      args.push('-c', `mcp_servers.pagehound.command="node"`);
+      args.push('-c', `mcp_servers.pagehound.args=["${MOCK_SERVER}", "${factsFile}"]`);
+    }
+
+    args.push(fact.question);
+
+    await new Promise<void>(resolve => {
+      const proc  = spawn('codex', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      const timer = setTimeout(() => proc.kill('SIGTERM'), CODEX_TIMEOUT_MS);
+      proc.on('close', () => { clearTimeout(timer); resolve(); });
+      proc.on('error', () => resolve());
+    });
+
+    const answer = fs.existsSync(outFile)
+      ? fs.readFileSync(outFile, 'utf8').trim()
+      : '';
+    return { answer };
+  } finally {
+    try { fs.rmSync(workspace, { recursive: true }); } catch { /* ok */ }
+    try { fs.unlinkSync(outFile); } catch { /* ok */ }
+  }
+}
+
+// ── semaphore ─────────────────────────────────────────────────────────────────
+
+class Semaphore {
+  private n: number;
+  private q: Array<() => void> = [];
+  constructor(n: number) { this.n = n; }
+  acquire(): Promise<void> {
+    if (this.n > 0) { this.n--; return Promise.resolve(); }
+    return new Promise(r => this.q.push(r));
+  }
+  release() { if (this.q.length > 0) this.q.shift()!(); else this.n++; }
+}
+
 // ── main ──────────────────────────────────────────────────────────────────────
 
 async function main() {
   const facts  = FACTS.filter(f => !ONLY || ONLY.has(f.type));
   const store  = makeStore(facts);
 
-  console.log(`\nCompaction Eval  |  model: ${MODEL}  |  questions: ${facts.length}`);
+  // For codex mode: write facts to a temp file for the mock server
+  let factsFile = '';
+  if (USE_CODEX) {
+    factsFile = path.join(tmpdir(), `compaction-facts-${Date.now()}.json`);
+    fs.writeFileSync(factsFile, JSON.stringify(
+      facts.map((f, i) => ({ id: `m${String(i + 1).padStart(2, '0')}`, type: f.type, text: f.text }))
+    ));
+  }
+
+  const runner = USE_CODEX ? 'codex' : MODEL;
+  console.log(`\nCompaction Eval  |  runner: ${runner}  |  questions: ${facts.length}`);
   console.log('Condition A: compacted summary only  (simulates post-compaction fresh session)');
   console.log('Condition B: compacted summary + PageHound memory\n');
 
   let passA = 0, passB = 0;
   const byType: Record<string, { a: number[]; b: number[] }> = {};
+  const sem = new Semaphore(USE_CODEX ? CONCURRENCY : facts.length);
 
-  for (const fact of facts) {
+  // Collect results in order
+  const results: Array<{ okA: boolean; okB: boolean; ansA: string; ansB: string; fact: Fact }> =
+    new Array(facts.length);
+
+  await Promise.all(facts.map(async (fact, i) => {
+    await sem.acquire();
+    try {
+      let ansA: string, ansB: string;
+      if (USE_CODEX) {
+        const [rA, rB] = await Promise.all([
+          askConditionCodex(fact, false, factsFile),
+          askConditionCodex(fact, true,  factsFile),
+        ]);
+        ansA = rA.answer; ansB = rB.answer;
+      } else {
+        const [rA, rB] = await Promise.all([
+          askCondition(fact.question, false, null),
+          askCondition(fact.question, true,  store),
+        ]);
+        ansA = rA.answer; ansB = rB.answer;
+      }
+      results[i] = { okA: passes(ansA, fact.expect), okB: passes(ansB, fact.expect), ansA, ansB, fact };
+    } finally {
+      sem.release();
+    }
+  }));
+
+  if (USE_CODEX && factsFile) try { fs.unlinkSync(factsFile); } catch { /* ok */ }
+
+  for (const { okA, okB, ansA, ansB, fact } of results) {
     if (!byType[fact.type]) byType[fact.type] = { a: [], b: [] };
-
-    const [resA, resB] = await Promise.all([
-      askCondition(fact.question, false, null),
-      askCondition(fact.question, true,  store),
-    ]);
-
-    const okA = passes(resA.answer, fact.expect);
-    const okB = passes(resB.answer, fact.expect);
     if (okA) passA++;
     if (okB) passB++;
     byType[fact.type].a.push(okA ? 1 : 0);
@@ -400,8 +505,8 @@ async function main() {
     console.log(`  [${fact.id.padEnd(20)}]  A=${aStr}  B=${bStr}${flag}`);
     if (!okA && !okB) {
       console.log(`    expected one of: ${fact.expect.join(' | ')}`);
-      console.log(`    A said: ${resA.answer.slice(0, 100).replace(/\n/g, ' ')}`);
-      console.log(`    B said: ${resB.answer.slice(0, 100).replace(/\n/g, ' ')}`);
+      console.log(`    A said: ${ansA.slice(0, 100).replace(/\n/g, ' ')}`);
+      console.log(`    B said: ${ansB.slice(0, 100).replace(/\n/g, ' ')}`);
     }
   }
 
