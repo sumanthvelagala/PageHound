@@ -636,6 +636,13 @@ export async function dbSaveSnapshot(label: string, triggeredBy: string): Promis
   return fname;
 }
 
+/** Return the type of a memory, or null if not found. Used to enforce deletion guards. */
+export async function dbGetMemoryType(id: string): Promise<string | null> {
+  const db = await getDb();
+  const { rows } = await db.query<{ type: string }>(`SELECT type FROM memories WHERE id = $1`, [id]);
+  return rows.length ? rows[0].type : null;
+}
+
 /** Soft-delete a memory — sets deleted_at/deleted_by/deleted_reason, never removes the row. Auto-snapshots first. */
 export async function dbSoftDeleteMemory(id: string, deletedBy: string, reason?: string): Promise<void> {
   await dbSaveSnapshot(`before-delete`, deletedBy);

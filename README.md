@@ -269,8 +269,14 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # production build → dist/
 npm test         # 224 unit tests (vitest)
-npm run test:e2e # 16 Playwright E2E tests (requires npm run dev running)
-npx tsx eval.ts  # browser pipeline eval (70 questions)
+npm run test:e2e # 41 Playwright E2E tests (requires npm run dev running)
+npx tsx eval.ts                # PDF search eval — 70 questions, Recall@K
+npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 128/64)
+npx tsx memeval.ts             # memory retrieval eval — flat + structured + isolation
+npx tsx llmeval.ts             # LLM tool-use eval — 15 scenarios, store/update/supersede/guard
+npx tsx abeval.ts              # A/B agent eval — Codex with vs without PageHound memory
+npx tsx abeval.ts --hard       # harder tasks only (code gen, adversarial, traps)
+npx tsx abeval.ts --no-hint    # organic mode — no AGENTS.md memory hint
 ```
 
 ### MCP bridge
@@ -314,19 +320,28 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 | `style.css` | All UI styles — dark/light mode, drawer, tabs, badges, storage bar |
 | `storage.test.ts` | Unit tests for all storage functions (documents, memories, projects, snapshots, export/import) |
 | `mcpBridge.test.ts` | Unit tests for bridge dispatch — all 18 tools, arg validation, agent passthrough |
+| `eval.ts` | PDF search eval — 70 questions, Recall@K, chunk-size sweep |
+| `memeval.ts` | Memory retrieval eval — 25 flat + 20 structured memories, R@1 by type and difficulty |
+| `llmeval.ts` | LLM tool-use eval — 15 scenarios testing store/update/supersede/guard behaviour |
+| `abeval.ts` | A/B agent eval — real `codex exec` with vs without mock PageHound MCP |
+| `mockMcpServer.mjs` | Standalone mock MCP server for `abeval.ts` — 12 pre-seeded memories, no browser needed |
+| `mem2acteval.ts` | Mem2ActBench A/B eval — Codex with full history vs Codex + PageHound, F1 on tool call parameters |
+| `mem2actMockServer.mjs` | Mock MCP server for `mem2acteval.ts` — serves memory tools + target tool stub, records tool call args |
+| `mem2acteval-results.json` | Full results for the 400-task Mem2ActBench run (per-task F1, by level, summary) |
 
 ### browser/tests/
 
 | File | Purpose |
 |---|---|
-| `app.spec.ts` | Playwright E2E — page load, PDF upload + indexing, search results, drawer/modal, Claude chip |
+| `app.spec.ts` | 41 Playwright E2E tests — PDF upload, search, drawer tabs, memories, snapshots, project |
+| `bridge.spec.ts` | 6 Playwright E2E tests — full MCP bridge round-trip (store/list/search/delete memory) |
 | `fixtures/sample.pdf` | Minimal single-page PDF used as test fixture |
 
 ### bridge/src/
 
 | File | Purpose |
 |---|---|
-| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio) + WebSocket tab relay, all 18 tool definitions, CLAUDE.md write logic |
+| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio) + WebSocket tab relay, all 18 tool definitions, CLAUDE.md write logic, hard guards for lesson/architectural_decision deletion |
 | `ws.mjs` | Zero-dependency RFC 6455 WebSocket server |
 | `cli.mjs` | Entry point — `--port`, `--origin`, `--serve` flags |
 
@@ -339,6 +354,8 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 ---
 
 ## Eval results
+
+### PDF search — `eval.ts`
 
 Both pipelines share 60 questions across 15 papers, 7 domains. Browser eval adds 10 hard semantic queries (70 total).
 
@@ -356,6 +373,116 @@ Both pipelines share 60 questions across 15 papers, 7 domains. Browser eval adds
 | Recall@20 | 80.0% (8/10) | 10.0% (1/10) |
 
 Dense retrieval accounts for all 5 hybrid passes. BM25 alone finds 1 of 10 — vocabulary mismatch.
+
+**Chunk size sweep** (`--chunk-sweep`):
+
+| Config | Recall@10 |
+|---|---|
+| 64 words / 16 overlap | 67.1% |
+| 96 words / 24 overlap | 65.7% |
+| **128 words / 32 overlap (current)** | **78.6%** |
+| 128 words / 64 overlap | 81.4% |
+
+---
+
+### Memory retrieval — `memeval.ts`
+
+25 flat memories (facts, preferences, lessons, decisions) + 20 structured project memories across 7 types.
+
+| Category | R@1 |
+|---|---|
+| Flat — direct queries | 100% (10/10) |
+| Flat — paraphrase queries | 100% (10/10) |
+| Flat — semantic (different vocabulary) | 60% (3/5) |
+| Structured — type-filtered (all 7 types) | **100% (17/17)** |
+| Isolation (cross-project noise) | 3/3 passed |
+
+Retrieval is dense-only (cosine similarity). Semantic gap (60%) is the main failure mode.
+
+---
+
+### LLM tool-use correctness — `llmeval.ts`
+
+Does GPT-4o-mini follow PageHound tool descriptions correctly? 15 scenarios across 9 behavior categories.
+
+**20/21 checks passed (95.2%)** — model: `gpt-4o-mini`
+
+| Scenario | Result |
+|---|---|
+| search_memory called before store_memory | PASS |
+| Correct type: preference / decision / lesson / plan / current | PASS (all 5) |
+| update_memory instead of duplicate store | PASS |
+| relate_memories(SUPERSEDES) on decision reversal | PASS |
+| complete_plan_item instead of delete for done tasks | PASS |
+| lesson + architectural_decision deletion blocked (hard guard) | PASS |
+| No duplicate store when >0.95 match exists | PASS |
+| relate_memories(PART_OF) for sub-detail memory | **FAIL** (1) |
+
+One failure: PART_OF relation is too subtle for gpt-4o-mini without stronger prompting. Hard guard in `main.ts` enforces lesson/decision immutability regardless of model behaviour.
+
+---
+
+### A/B agent eval — `abeval.ts`
+
+Does PageHound memory improve Codex on real project-specific tasks? Runs real `codex exec` (subscription, no API cost). Judge: `gpt-4o-mini`.
+
+Project under test: **interface.ai** (computer-use automation system) — 12 architecture memories pre-seeded covering locator strategy, replay pattern, safety layers, escalation triggers, result shape, and stuck detection.
+
+| Mode | Without PageHound | With PageHound | Gain |
+|---|---|---|---|
+| Explanation tasks — with AGENTS.md hint | 3/16 (18.8%) | **16/16 (100%)** | +81.3pp |
+| Hard tasks (code gen + adversarial + traps) — with hint | 5/13 (38.5%) | **10/13 (76.9%)** | +38.5pp |
+| Hard tasks — no AGENTS.md hint (organic) | 3/13 (23.1%) | 3/13 (23.1%) | **0pp** |
+
+**Key findings:**
+- With the AGENTS.md memory hint, Codex called memory tools on 100% of tasks and answered with precise project decisions (a11y-first locators, three-status replay results, DOM fingerprint stuck detection, two-layer allowlist).
+- Without the hint, Codex never organically discovers or calls the memory tools — zero improvement.
+- Hard code-generation tasks expose a gap: the model retrieves the correct memory but doesn't always translate it into correct code (e.g. three-status enum vs binary success/fail).
+- **The bridge writing a summary block into AGENTS.md/CLAUDE.md on `set_project` is essential** — it is the mechanism that makes the agent aware memory tools exist and should be used.
+
+---
+
+### Mem2ActBench — `mem2acteval.ts`
+
+Does PageHound retrieval match the quality of having full conversation history in context? Uses the [Mem2ActBench](https://github.com/Cantaloupe-M/Mem2ActBench) benchmark (ACL 2026, 400 tasks) — each task requires recalling past preferences to ground a tool call's missing parameters.
+
+**Runner:** Codex (real `codex exec`, no API cost). **Full results:** [`mem2acteval-results.json`](browser/mem2acteval-results.json)
+
+| Condition | Description |
+|---|---|
+| A (baseline) | Full conversation history injected into AGENTS.md — simulates long-context agent |
+| B (PageHound) | Agent must call `search_memory` to retrieve relevant context — no history in prompt |
+
+**Overall F1 on tool call parameters (n=400):**
+
+| Condition | F1 (all tasks) | F1 (when tool called) | Tool call rate |
+|---|---|---|---|
+| A — history in context | 17.9% | 66.3% | 27.0% |
+| B — PageHound retrieval | 24.8% | 75.8% | 32.8% |
+| **Delta (B − A)** | **+6.9pp** | **+9.5pp** | **+5.8pp** |
+
+**By complexity level:**
+
+| Level | A F1 | B F1 | Δ | n |
+|---|---|---|---|---|
+| L1 Direct-Copy | 20.8% | 28.9% | +8.1pp | 230 |
+| L2 Semantic | 10.4% | 16.8% | +6.4pp | 111 |
+| L3 Multi-Source | 10.0% | 16.7% | +6.7pp | 15 |
+| L4 Conflict-Resolution | 24.2% | 26.8% | +2.6pp | 44 |
+
+**Key findings:**
+- 64% of tasks had Codex not call the target tool at all — queries are intentionally vague ("the place I'm heading to") and without memory context Codex can't ground the parameters.
+- PageHound improves tool call rate by +5.8pp — memory context makes Codex more confident about which tool to invoke.
+- When Codex does call the tool: PageHound retrieval (+75.8%) beats full history in context (+66.3%) by 9.5pp — retrieval surfaces the most relevant fact rather than burying it in a full history dump.
+- Published Mem2ActBench best baseline: 77.81 F1 (uses full conversation history as long-context input with a larger model).
+
+```bash
+# Download dataset, then run
+curl -o /tmp/qa_dataset.jsonl \
+  https://raw.githubusercontent.com/Cantaloupe-M/Mem2ActBench/main/Mem2ACTBench_small/qa_dataset.jsonl
+npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --codex --out=mem2acteval-results.json
+npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --limit=50          # GPT-4o-mini smoke test
+```
 
 ---
 

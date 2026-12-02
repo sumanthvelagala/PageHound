@@ -116,9 +116,13 @@ export const TOOLS = [
       '• "preference" — a user or team preference on a single topic (e.g. "always use tabs"). ' +
         'Only ONE preference per topic. When the preference changes, call relate_memories(new, old, "SUPERSEDES") then delete_memory(old).\n' +
       '• "architectural_decision" — a design or technology choice (e.g. "we use PostgreSQL, not MySQL"). ' +
-        'NEVER delete. When a decision is reversed, store the new decision and call relate_memories(new, old, "SUPERSEDES").\n' +
-      '• "lesson" — something learned from a failure, bug, or surprise. NEVER delete or update — add a new lesson instead.\n' +
-      '• "constraint" — a hard non-negotiable requirement. When new information conflicts, call relate_memories(new, existing, "CONTRADICTS").',
+        'Deletion is blocked by the system. When a decision is reversed, store the new decision and call relate_memories(new, old, "SUPERSEDES").\n' +
+      '• "lesson" — something learned from a failure, bug, or surprise. ' +
+        'Deletion is blocked by the system. Add a new lesson instead of trying to remove an old one.\n' +
+      '• "constraint" — a hard non-negotiable requirement. ' +
+        'When new information conflicts with OR replaces an existing constraint: ' +
+        '(1) store/update_memory with the corrected value, ' +
+        '(2) ALWAYS call relate_memories(new_id, old_id, "CONTRADICTS") to record the conflict — do NOT skip this step.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -131,7 +135,7 @@ export const TOOLS = [
             'Memory type — controls retention and update behaviour. Defaults to "fact".\n' +
             'Project memory types (use with project_id):\n' +
             '• "current" — what\'s being worked on NOW. Only one per project — auto-replaces previous.\n' +
-            '• "plan" — roadmap item. Use complete_plan_item() to close, never delete.\n' +
+            '• "plan" — roadmap item. Use complete_plan_item() to close it; deletion is not recommended.\n' +
             '• "decision" — append-only design/tech choice. When reversed, store new + SUPERSEDES old.\n' +
             '• "architecture" — versioned component/file map. Update with update_memory.\n' +
             '• "scope" — versioned in/out-of-scope definition.\n' +
@@ -168,7 +172,11 @@ export const TOOLS = [
   },
   {
     name: 'delete_memory',
-    description: 'Delete a memory by its ID. Use list_memories to find the ID first.',
+    description:
+      'Delete a memory by its ID. Use list_memories to find the ID first. ' +
+      'Note: deleting a "lesson" or "architectural_decision" will return an error — ' +
+      'use relate_memories(SUPERSEDES) for reversed decisions, and add a new lesson instead of removing old ones. ' +
+      'For completed plan items use complete_plan_item, not this tool.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,11 +190,13 @@ export const TOOLS = [
     description:
       'Declare a typed relationship between two memories. ' +
       'Use this whenever you store or update a memory that logically connects to an existing one. ' +
-      'Relation types: ' +
-      'SUPERSEDES (new decision/fact replaces an old one), ' +
-      'RELATES_TO (general connection), ' +
-      'CONTRADICTS (new info conflicts with existing), ' +
-      'PART_OF (this memory is a detail of a larger one).',
+      'Relation types:\n' +
+      '• SUPERSEDES — new decision/fact replaces an old one (decisions, preferences that changed)\n' +
+      '• CONTRADICTS — new info conflicts with an existing constraint or fact\n' +
+      '• PART_OF — the new memory is a specific detail or sub-item of a broader existing memory ' +
+        '(e.g. a config value that belongs to an architecture memory). ' +
+        'Call this whenever you add a detail that is part of a larger concept already stored.\n' +
+      '• RELATES_TO — general connection when none of the above apply.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -257,7 +267,7 @@ export const TOOLS = [
     description:
       'Correct or refine an existing memory — preserves full version history via a parent_id chain. ' +
       'Prefer this over delete + store when fixing a fact or clarifying wording. ' +
-      'Do NOT use for "lesson" memories — add a new lesson instead. ' +
+      'Note: updating a "lesson" memory is blocked by the system — add a new lesson instead. ' +
       'Returns the new memory ID (the old ID remains accessible via get_memory_history).',
     inputSchema: {
       type: 'object',
@@ -324,7 +334,7 @@ export const TOOLS = [
     name: 'add_plan_item',
     description:
       'Add an item to the project plan. Plan items are ordered roadmap tasks — open until completed. ' +
-      'Use complete_plan_item when done. Never delete plan items.',
+      'Use complete_plan_item when done.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -338,7 +348,7 @@ export const TOOLS = [
   {
     name: 'complete_plan_item',
     description:
-      'Mark a plan item as completed. Sets completed_at timestamp — never deletes the row. ' +
+      'Mark a plan item as completed. Sets completed_at timestamp — the row is kept as a record. ' +
       'Completed items remain visible in get_project_context("plan") with their completion time.',
     inputSchema: {
       type: 'object',

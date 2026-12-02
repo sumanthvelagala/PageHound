@@ -9,7 +9,7 @@ import {
   dbSaveSnapshot, dbGetDeletedMemories, dbRestoreDeletedMemory, dbGetMemoryHistory,
   dbCreateProject, dbListProjectsWithCounts,
   dbRelateMemories, dbGetRelatedMemories, dbGetMemorySummary,
-  dbGetMemoriesByProjectAndType,
+  dbGetMemoriesByProjectAndType, dbGetMemoryType,
   dbCompletePlanItem, dbGetProjectContext,
   dbListSnapshots, dbDeleteSnapshot, dbPruneOldSnapshots, dbDownloadSnapshot,
   type RelationType,
@@ -608,6 +608,7 @@ async function retrieveMemories(query: string, k: number): Promise<MemoryEntry[]
 }
 
 const mcp = createMcpBridge(
+  // handlers:
   {
     async search(query, k) {
       if (pdfs.size === 0) {
@@ -670,6 +671,16 @@ const mcp = createMcpBridge(
         }));
     },
     async deleteMemory(id, agent) {
+      const type = await dbGetMemoryType(id);
+      const PROTECTED: string[] = ['lesson', 'architectural_decision'];
+      if (type && PROTECTED.includes(type)) {
+        throw new Error(
+          `Cannot delete a "${type}" memory — these are permanent audit records. ` +
+          (type === 'lesson'
+            ? 'Add a new lesson instead.'
+            : 'If this decision was reversed, store the new decision and call relate_memories(new_id, old_id, "SUPERSEDES").'),
+        );
+      }
       await dbSoftDeleteMemory(id, agent);
       memories.delete(id);
       return { deleted: id };
@@ -688,6 +699,12 @@ const mcp = createMcpBridge(
       }));
     },
     async updateMemory(oldId, text, tags, agent, type) {
+      const memType = await dbGetMemoryType(oldId);
+      if (memType === 'lesson') {
+        throw new Error(
+          'Cannot update a "lesson" memory — lessons are immutable records. Add a new lesson instead.',
+        );
+      }
       const existing = memories.get(oldId);
       if (!existing) throw new Error(`Memory "${oldId}" not found.`);
       const [vector] = await embedTexts([text]);
@@ -802,6 +819,8 @@ const mcp = createMcpBridge(
       clearResults();
     }
   },
+  // optional URL override — used by E2E tests to point at a test bridge port
+  typeof (window as any).__bridgeWsUrl === 'string' ? (window as any).__bridgeWsUrl : undefined,
 );
 claudeChip.addEventListener('click', () => (mcp.enabled ? mcp.disable() : mcp.enable()));
 claudeChip.title = CHIP_TOOLTIP.off;
@@ -1509,3 +1528,20 @@ Promise.all([
   if (memories.size > 0) await maybeDailySnapshot();
   dbPruneOldSnapshots().catch(() => { /* non-critical */ });
 }).catch(err => console.warn('Storage restore failed:', err));
+
+// ── dev/test seed helpers ─────────────────────────────────────────────────────
+if (import.meta.env.DEV) {
+  (window as any).__seed = {
+    async memory(text: string, tags: string[] = []): Promise<string> {
+      const id = crypto.randomUUID();
+      const vec = Array.from({ length: 384 }, () => Math.random());
+      await dbSaveMemory(id, text, vec, tags, { agent: 'test', type: 'fact' });
+      memories.set(id, { id, text, vector: vec, tags, createdAt: Date.now() });
+      return id;
+    },
+    async softDelete(id: string): Promise<void> {
+      await dbSoftDeleteMemory(id, 'user');
+      memories.delete(id);
+    },
+  };
+}
