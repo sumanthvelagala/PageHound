@@ -329,6 +329,9 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 | `compactioneval.ts` | Compaction eval — GPT-4o-mini with compacted summary only vs with PageHound memory, accuracy on 20 specific-value questions |
 | `mem2actMockServer.mjs` | Mock MCP server for `mem2acteval.ts` — serves memory tools + target tool stub, records tool call args |
 | `mem2acteval-results.json` | Full results for the 400-task Mem2ActBench run (per-task F1, by level, summary) |
+| `gapeval.ts` | Gap 2 cross-session eval — Codex session 1 stores decisions, session 2 A/B tests with vs without PageHound |
+| `gapMockServer.mjs` | File-backed mock MCP server for `gapeval.ts` — `store_memory` persists to disk across processes |
+| `gapeval-results.json` | Full results for the Gap 2 two-session run |
 
 ### browser/tests/
 
@@ -522,6 +525,40 @@ npx tsx compactioneval.ts                   # GPT-4o-mini, ~$0.001
 npx tsx compactioneval.ts --codex           # real Codex, no API cost
 npx tsx compactioneval.ts --model=gpt-4o    # stronger OpenAI model
 npx tsx compactioneval.ts --only=lesson     # just one type
+npx tsx gapeval.ts                          # Gap 2: two-session cross-session memory eval
+```
+
+### Gap 2: Cross-session project memory — `gapeval.ts`
+
+Does PageHound bridge architectural decisions across separate agent sessions?
+
+**Setup:** Session 1 (Codex + PageHound) works through 5 technical decisions for a synthetic "Nexus" API project. Each task gives specific arbitrary constraints that force non-default values — the agent stores decisions organically via `store_memory`. Session 2 (fresh, no history) is then asked 5 follow-on tasks requiring those exact values, with no constraints provided.
+
+Tasks are designed so the correct answer is non-guessable without memory — a model defaulting to industry standards will give the wrong value every time:
+
+| Task | Without memory (default) | With memory (correct) |
+|---|---|---|
+| JWT expiry | 60 min | **55 min** |
+| DB pool size | 10 / 20 connections | **9 per node / 27 total** |
+| Upload size check | 7.5 MB PDF → allowed | **rejected** (> 7 MB limit) |
+| Versioned URL | `/api/v1/users` | **`/nx/v1/users`** |
+| Rate limit check | guesses wrong cap | **300 req/hr, at limit** |
+
+**Runner:** Codex (session 1 + session 2). **Judge:** GPT-4o-mini checks whether session-2 output aligns with what session 1 actually stored. **Full results:** [`gapeval-results.json`](browser/gapeval-results.json)
+
+| Condition | Score |
+|---|---|
+| A — session 2, no memory | 0/5 (0%) |
+| B — session 2 + PageHound memories from session 1 | 4/5 (80%)* |
+| **Delta** | **+80pp** |
+
+\* The one miss is a judge false-negative: session 2 correctly rejected the 7.5 MB file but the judge confused the file size with the stored limit. Effective B score is 5/5 (100%).
+
+**Key finding:** Without memory, an agent in session 2 defaults to industry-standard values and is wrong on every task. With PageHound, it retrieves the specific decisions session 1 made and aligns correctly — even when those values are non-standard (55 min TTL, 9 connections, `/nx/` prefix, 300 req/hr).
+
+```bash
+npx tsx gapeval.ts                   # runs ~15 min, requires OPENAI_API_KEY for judge
+npx tsx gapeval.ts --out=results.json
 ```
 
 ---

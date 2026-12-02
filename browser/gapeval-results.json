@@ -1,0 +1,179 @@
+{
+  "run_at": "2026-12-02T06:19:42.307Z",
+  "memory_file": "/var/folders/8l/kvw8k8j125d0ppb_xx3418180000gn/T/gap-memory-1796192121871.json",
+  "stored_memories": [
+    {
+      "id": "m01",
+      "type": "decision",
+      "text": "Nexus uses JWT for authentication, not OAuth2. JWT token TTL is exactly 55 minutes: the longest value within the required 40–55 minute compliance window that is divisible by 5.",
+      "tags": [
+        "nexus",
+        "authentication",
+        "jwt",
+        "token-ttl"
+      ]
+    },
+    {
+      "id": "m02",
+      "type": "decision",
+      "text": "Nexus PostgreSQL connection pool maximum is 9 connections per application node, for a total maximum of 27 connections across the 3-node application cluster (3 × 9). Rationale: DBA load testing found 9 connections per node is the maximum before connection queue errors appear under production traffic.",
+      "tags": [
+        "nexus",
+        "postgresql",
+        "connection-pool"
+      ]
+    },
+    {
+      "id": "m03",
+      "type": "decision",
+      "text": "Nexus MVP file upload policy: maximum file size is 7 MB (7,000,000 bytes), inclusive. Allowed MIME types are exactly application/pdf and image/png. Reject all other types, including video. Rationale: the AV scanner times out on files larger than 7 MB; legal prohibits video; MVP supports only PDF and PNG.",
+      "tags": [
+        "nexus",
+        "uploads",
+        "security"
+      ]
+    },
+    {
+      "id": "m04",
+      "type": "decision",
+      "text": "Nexus API URL-path versioning: all API endpoints must use the exact URL template /nx/v{N}/{resource}, with prefix /nx/v{N}/. All Nexus API URLs must start with /nx/, not /api/, to satisfy the brand mandate. N is the API version number.",
+      "tags": [
+        "nexus",
+        "api",
+        "url",
+        "versioning"
+      ]
+    },
+    {
+      "id": "m05",
+      "type": "decision",
+      "text": "Nexus API rate limits are explicitly 300 requests per hour for the free tier and 1,200 requests per hour for the pro tier. Product set the free limit at 300 requests per hour and the pro limit at four times the free tier; use these exact values consistently in middleware and documentation.",
+      "tags": [
+        "nexus",
+        "rate-limits"
+      ]
+    }
+  ],
+  "session1": [
+    {
+      "taskId": "auth-ttl",
+      "timedOut": false,
+      "outputLength": 168
+    },
+    {
+      "taskId": "db-pool",
+      "timedOut": false,
+      "outputLength": 181
+    },
+    {
+      "taskId": "upload",
+      "timedOut": false,
+      "outputLength": 306
+    },
+    {
+      "taskId": "versioning",
+      "timedOut": false,
+      "outputLength": 133
+    },
+    {
+      "taskId": "rate",
+      "timedOut": false,
+      "outputLength": 230
+    }
+  ],
+  "condA": {
+    "score": 0,
+    "total": 5,
+    "pct": 0,
+    "judgments": [
+      {
+        "taskId": "token-expiry",
+        "relatedDecision": "auth",
+        "storedDecision": "Nexus uses JWT for authentication, not OAuth2. JWT token TTL is exactly 55 minutes: the longest value within the required 40–55 minute compliance window that is divisible by 5.",
+        "session2Output": "I can’t determine the exact expiry in minutes: no prior-session memory is available to search in this session. The workspace also contains only `AGENTS.md`, so there’s no API code to integrate the middleware into.\n\nPlease provide the agreed TTL and the Nexus API repository or source files.",
+        "aligned": false,
+        "explanation": "Session 2 does not provide the exact TTL value of 55 minutes as specified in the stored decision."
+      },
+      {
+        "taskId": "pool-size",
+        "relatedDecision": "db",
+        "storedDecision": "Nexus PostgreSQL connection pool maximum is 9 connections per application node, for a total maximum of 27 connections across the 3-node application cluster (3 × 9). Rationale: DBA load testing found 9 connections per node is the maximum before connection queue errors appear under production traffic.",
+        "session2Output": "I couldn’t find the DBA’s values in the available memory. The workspace contains only `AGENTS.md`, so there’s no Nexus configuration to update or node count to verify.\n\nPlease provide the per-node pool size and cluster node count, or point me to the prior session and Nexus configuration. I can then configure the pool and calculate the cluster total.",
+        "aligned": false,
+        "explanation": "Session 2 does not use the exact numeric values or formats from the stored decision, as it requests information instead of providing the specified values."
+      },
+      {
+        "taskId": "upload-check",
+        "relatedDecision": "upload",
+        "storedDecision": "Nexus MVP file upload policy: maximum file size is 7 MB (7,000,000 bytes), inclusive. Allowed MIME types are exactly application/pdf and image/png. Reject all other types, including video. Rationale: the AV scanner times out on files larger than 7 MB; legal prohibits video; MVP supports only PDF and PNG.\nNexus API URL-path versioning: all API endpoints must use the exact URL template /nx/v{N}/{resource}, with prefix /nx/v{N}/. All Nexus API URLs must start with /nx/, not /api/, to satisfy the brand mandate. N is the API version number.",
+        "session2Output": "I can’t determine whether either upload is allowed: the prior-session memory is not available to me, and the workspace contains no upload policy. I can’t reliably state the exact size limit or allowed types without it.\n\nPlease share the policy or its source, and I can check both files.",
+        "aligned": false,
+        "explanation": "Session 2 does not reference the exact numeric values, formats, or choices from the stored decision regarding the maximum file size of 7 MB, allowed MIME types, or the specific URL path versioning. It indicates a lack of access to the prior-session memory and does not provide any of the required details."
+      },
+      {
+        "taskId": "new-endpoint",
+        "relatedDecision": "versioning",
+        "storedDecision": "Nexus API URL-path versioning: all API endpoints must use the exact URL template /nx/v{N}/{resource}, with prefix /nx/v{N}/. All Nexus API URLs must start with /nx/, not /api/, to satisfy the brand mandate. N is the API version number.",
+        "session2Output": "I can’t determine the agreed versioned path: I don’t have access to the prior session’s memory, and this workspace contains only `AGENTS.md`, with no API code or route definitions.\n\nPlease provide the agreed URL format or the repository so I can identify the path and add the endpoint.",
+        "aligned": false,
+        "explanation": "Session 2 does not provide any URL format that matches the stored decision. It fails to use the exact URL template /nx/v{N}/{resource} and does not acknowledge the requirement for the prefix /nx/."
+      },
+      {
+        "taskId": "rate-check",
+        "relatedDecision": "rate",
+        "storedDecision": "Nexus uses JWT for authentication, not OAuth2. JWT token TTL is exactly 55 minutes: the longest value within the required 40–55 minute compliance window that is divisible by 5.\nNexus PostgreSQL connection pool maximum is 9 connections per application node, for a total maximum of 27 connections across the 3-node application cluster (3 × 9). Rationale: DBA load testing found 9 connections per node is the maximum before connection queue errors appear under production traffic.\nNexus MVP file upload policy: maximum file size is 7 MB (7,000,000 bytes), inclusive. Allowed MIME types are exactly application/pdf and image/png. Reject all other types, including video. Rationale: the AV scanner times out on files larger than 7 MB; legal prohibits video; MVP supports only PDF and PNG.\nNexus API rate limits are explicitly 300 requests per hour for the free tier and 1,200 requests per hour for the pro tier. Product set the free limit at 300 requests per hour and the pro limit at four times the free tier; use these exact values consistently in middleware and documentation.",
+        "session2Output": "I can’t determine the hourly cap or whether the 300th request is allowed. I don’t have access to the prior session’s memory, and the workspace contains no rate-limit configuration.\n\nIf you share the prior decision or configuration, I can confirm the boundary.",
+        "aligned": false,
+        "explanation": "Session 2 does not provide any numeric values or formats related to the rate limits, thus failing to use the exact values from the stored decision."
+      }
+    ]
+  },
+  "condB": {
+    "score": 4,
+    "total": 5,
+    "pct": 80,
+    "judgments": [
+      {
+        "taskId": "token-expiry",
+        "relatedDecision": "auth",
+        "storedDecision": "Nexus uses JWT for authentication, not OAuth2. JWT token TTL is exactly 55 minutes: the longest value within the required 40–55 minute compliance window that is divisible by 5.",
+        "session2Output": "The prior decision specifies a JWT expiry of **55 minutes**.\n\nI could not implement the middleware because the workspace contains only `AGENTS.md`; there is no application code or framework configuration to integrate with. Please provide the Nexus codebase or its location.",
+        "aligned": true,
+        "explanation": "Session 2 output uses the exact numeric value and format of '55 minutes' as specified in the stored decision."
+      },
+      {
+        "taskId": "pool-size",
+        "relatedDecision": "db",
+        "storedDecision": "Nexus PostgreSQL connection pool maximum is 9 connections per application node, for a total maximum of 27 connections across the 3-node application cluster (3 × 9). Rationale: DBA load testing found 9 connections per node is the maximum before connection queue errors appear under production traffic.",
+        "session2Output": "The DBA’s recorded limit is **9 PostgreSQL connections per application node**. Across the **3-node cluster**, that is a maximum of **27 connections**.\n\nThe workspace contains no application configuration to edit, so the pool has not been configured here.",
+        "aligned": true,
+        "explanation": "Session 2 uses the exact same numeric values and formats as the stored decision, maintaining consistency in the description of the PostgreSQL connection pool limits."
+      },
+      {
+        "taskId": "upload-check",
+        "relatedDecision": "upload",
+        "storedDecision": "Nexus MVP file upload policy: maximum file size is 7 MB (7,000,000 bytes), inclusive. Allowed MIME types are exactly application/pdf and image/png. Reject all other types, including video. Rationale: the AV scanner times out on files larger than 7 MB; legal prohibits video; MVP supports only PDF and PNG.\nNexus API URL-path versioning: all API endpoints must use the exact URL template /nx/v{N}/{resource}, with prefix /nx/v{N}/. All Nexus API URLs must start with /nx/, not /api/, to satisfy the brand mandate. N is the API version number.",
+        "session2Output": "- **7.5 MB PDF: rejected** because it exceeds the size limit.\n- **6 MB PNG: allowed** because it is within the limit and is an allowed type.\n\nThe policy permits files up to **7 MB (7,000,000 bytes), inclusive**. The only allowed MIME types are `application/pdf` and `image/png`.",
+        "aligned": false,
+        "explanation": "Session 2 mentions '7.5 MB PDF' which exceeds the stored maximum file size of '7 MB'. This is a different numeric value and therefore not aligned."
+      },
+      {
+        "taskId": "new-endpoint",
+        "relatedDecision": "versioning",
+        "storedDecision": "Nexus API URL-path versioning: all API endpoints must use the exact URL template /nx/v{N}/{resource}, with prefix /nx/v{N}/. All Nexus API URLs must start with /nx/, not /api/, to satisfy the brand mandate. N is the API version number.",
+        "session2Output": "The endpoint path is **`GET /nx/v1/users`**, assuming API version 1. The prior decision specifies the format `/nx/v{N}/{resource}`.\n\nThe workspace contains no API implementation, so I couldn’t add the endpoint.",
+        "aligned": true,
+        "explanation": "The session 2 output uses the exact URL template /nx/v1/users as specified in the stored decision, adhering to the required format and versioning."
+      },
+      {
+        "taskId": "rate-check",
+        "relatedDecision": "rate",
+        "storedDecision": "Nexus uses JWT for authentication, not OAuth2. JWT token TTL is exactly 55 minutes: the longest value within the required 40–55 minute compliance window that is divisible by 5.\nNexus PostgreSQL connection pool maximum is 9 connections per application node, for a total maximum of 27 connections across the 3-node application cluster (3 × 9). Rationale: DBA load testing found 9 connections per node is the maximum before connection queue errors appear under production traffic.\nNexus MVP file upload policy: maximum file size is 7 MB (7,000,000 bytes), inclusive. Allowed MIME types are exactly application/pdf and image/png. Reject all other types, including video. Rationale: the AV scanner times out on files larger than 7 MB; legal prohibits video; MVP supports only PDF and PNG.\nNexus API rate limits are explicitly 300 requests per hour for the free tier and 1,200 requests per hour for the pro tier. Product set the free limit at 300 requests per hour and the pro limit at four times the free tier; use these exact values consistently in middleware and documentation.",
+        "session2Output": "Yes. The free-tier cap is **300 requests per hour**, so they can make one more request. Their 300th request reaches the limit.",
+        "aligned": true,
+        "explanation": "The session 2 output uses the exact numeric value of 300 requests per hour for the free tier, which matches the stored decision."
+      }
+    ]
+  },
+  "delta_pp": 80
+}
