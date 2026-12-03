@@ -45,18 +45,6 @@
   --footer-h:    84px;
 }
 
-/* ── dark mode ───────────────────────────────────────────────────────────────── */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg:         #0D1B2A;
-    --surface:    #142133;
-    --surface2:   #1A2A40;
-    --border:     rgba(255,255,255,0.10);
-    --border-mid: rgba(255,255,255,0.18);
-    --text:       #E8EDF3;
-    --text-muted: rgba(232,237,243,0.50);
-  }
-}
 
 /* ── base ────────────────────────────────────────────────────────────────────── */
 html, body {
@@ -342,9 +330,6 @@ html, body {
 }
 .pdf-count-overlay[hidden] { display: none; }
 
-@media (prefers-color-scheme: dark) {
-  .pdf-count-overlay { background: rgba(13,27,42,0.7); }
-}
 
 .pdf-count-overlay .count-card {
   background: var(--surface);
@@ -393,31 +378,95 @@ html, body {
 .library { scrollbar-width: none; }
 .library::-webkit-scrollbar { display: none; }
 
-/* ── empty state ─────────────────────────────────────────────────────────────── */
+/* ── empty state + drop zone ─────────────────────────────────────────────────── */
 .empty-state {
   width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 20px;
+}
+
+.drop-zone {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  padding: 40px 20px;
+  gap: 14px;
+  width: var(--col-w);
+  height: 100%;
+  border: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
   text-align: center;
   user-select: none;
+  box-shadow: 0 2px 12px rgba(20,33,61,0.06);
 }
 
-.empty-tagline {
+.drop-zone:hover,
+.drop-zone.drag-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  color: var(--text);
+}
+
+.drop-zone svg { opacity: 0.45; transition: opacity 0.15s; }
+.drop-zone:hover svg,
+.drop-zone.drag-over svg { opacity: 1; color: var(--accent); }
+
+.drop-zone-title {
   font-size: 15px;
-  color: var(--text-muted);
-  max-width: 320px;
-  line-height: 1.5;
+  font-weight: 500;
+  margin: 0;
 }
 
-.empty-hint {
+.drop-zone-sub {
   font-size: 13px;
-  color: var(--text-muted);
   opacity: 0.65;
-  margin-top: 4px;
+  margin: 0;
+}
+
+.drop-zone-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ── full-page drag overlay ──────────────────────────────────────────────────── */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.drop-overlay[hidden] { display: none; }
+
+.drop-overlay-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 48px 72px;
+  border: 2px dashed var(--accent);
+  border-radius: 20px;
+  color: var(--accent);
+  font-size: 17px;
+  font-weight: 500;
 }
 
 /* ── pdf column ──────────────────────────────────────────────────────────────── */
@@ -526,9 +575,6 @@ html, body {
   border-radius: 4px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .page-num { background: rgba(13,27,42,0.75); }
-}
 
 /* matched page */
 .page-card.matched {
@@ -579,11 +625,6 @@ html, body {
   font-style: italic;
 }
 
-@media (prefers-color-scheme: dark) {
-  .page-card .match-caption {
-    background: linear-gradient(transparent, rgba(13,27,42,0.95));
-  }
-}
 
 .page-card.matched .match-caption {
   display: block;

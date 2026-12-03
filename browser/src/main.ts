@@ -500,6 +500,69 @@ fileInput.addEventListener('change', () => {
   files.forEach(f => ingestPDF(f));
 });
 
+// ── drop zone (empty state click target) ─────────────────────────────────────
+const dropZone      = document.getElementById('drop-zone')!;
+const dropOverlay   = document.getElementById('drop-overlay')!;
+const dropZoneBrowse = document.getElementById('drop-zone-browse')!;
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZoneBrowse.addEventListener('click', e => { e.stopPropagation(); fileInput.click(); });
+
+// ── global drag-and-drop (whole page, PDFs only) ──────────────────────────────
+let dragCounter = 0;
+
+function isPdfDrag(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  if (dt.items.length === 0) return true; // can't inspect type mid-drag in some browsers
+  return Array.from(dt.items).some(
+    item => item.kind === 'file' && (item.type === 'application/pdf' || item.type === '')
+  );
+}
+
+document.addEventListener('dragenter', e => {
+  if (!isPdfDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  dragCounter++;
+  if (dragCounter === 1) {
+    dropOverlay.removeAttribute('hidden');
+    dropZone.classList.add('drag-over');
+  }
+});
+
+document.addEventListener('dragleave', () => {
+  dragCounter = Math.max(0, dragCounter - 1);
+  if (dragCounter === 0) {
+    dropOverlay.setAttribute('hidden', '');
+    dropZone.classList.remove('drag-over');
+  }
+});
+
+document.addEventListener('dragover', e => {
+  if (!isPdfDrag(e.dataTransfer)) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  dragCounter = 0;
+  dropOverlay.setAttribute('hidden', '');
+  dropZone.classList.remove('drag-over');
+
+  const files = Array.from(e.dataTransfer?.files ?? []);
+  const pdfsOnly = files.filter(f => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'));
+  const rejected = files.length - pdfsOnly.length;
+
+  if (pdfsOnly.length === 0) {
+    if (rejected > 0) setHint('Only PDF files can be added.');
+    return;
+  }
+  if (rejected > 0) {
+    setHint(`${rejected} non-PDF file${rejected > 1 ? 's' : ''} skipped — only PDFs are supported.`);
+  }
+  pdfsOnly.forEach(f => ingestPDF(f));
+});
+
 // ── pdf viewer ────────────────────────────────────────────────────────────────
 function openPdfViewer(blobUrl: string, page: number) {
   pdfViewerFrame.src = `${blobUrl}#page=${page}`;

@@ -113,10 +113,30 @@
         </div>
       </div>
 
+      <!-- Full-page drag overlay (shown when dragging files over the window) -->
+      <div class="drop-overlay" id="drop-overlay" hidden>
+        <div class="drop-overlay-box">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>Drop PDFs to add</span>
+        </div>
+      </div>
+
       <main class="library" id="library">
         <div class="empty-state" id="empty-state">
-          <p class="empty-tagline">Search your PDFs — privately, on your device</p>
-          <p class="empty-hint">Add a PDF below to get started</p>
+          <div class="drop-zone" id="drop-zone">
+            <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="12" y1="18" x2="12" y2="12"/>
+              <line x1="9" y1="15" x2="15" y2="15"/>
+            </svg>
+            <p class="drop-zone-title">Drop PDFs here</p>
+            <p class="drop-zone-sub">or <button class="drop-zone-link" id="drop-zone-browse">click to browse</button></p>
+          </div>
         </div>
       </main>
 
