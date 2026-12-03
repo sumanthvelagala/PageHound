@@ -271,3 +271,219 @@ test('no CLAUDE.md written when claudeMdBlock is absent (e.g. clear project)', a
     rmSync(dir, { recursive: true });
   }
 });
+
+// ── Core tool relay tests ─────────────────────────────────────────────────────
+
+test('list_documents relays and returns doc list', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  const mockDocs = [
+    { name: 'report.pdf', pages: 10, passages: 42 },
+    { name: 'spec.pdf', pages: 5, passages: 20 },
+  ];
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'list_documents');
+    tab.send(JSON.stringify({ id: m.id, result: mockDocs }));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'list_documents', arguments: {} });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].name, 'report.pdf');
+  assert.equal(result[1].passages, 20);
+  tab.close();
+  bridge.close();
+});
+
+test('read_page relays file and page, returns text', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'read_page');
+    assert.equal(m.args.file, 'spec.pdf');
+    assert.equal(m.args.page, 3);
+    tab.send(JSON.stringify({ id: m.id, result: 'Page 3 full text content.' }));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'read_page', arguments: { file: 'spec.pdf', page: 3 } });
+  assert.equal(r.result.isError, undefined);
+  assert.equal(r.result.content[0].text, 'Page 3 full text content.');
+  tab.close();
+  bridge.close();
+});
+
+test('store_memory sends text and type, returns stored memory', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'store_memory');
+    assert.equal(m.args.text, 'We use PostgreSQL for the main DB.');
+    assert.equal(m.args.type, 'architectural_decision');
+    tab.send(JSON.stringify({ id: m.id, result: { id: 'mem-abc', text: 'We use PostgreSQL for the main DB.' } }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'store_memory',
+    arguments: { text: 'We use PostgreSQL for the main DB.', type: 'architectural_decision' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.id, 'mem-abc');
+  tab.close();
+  bridge.close();
+});
+
+test('search_memory relays query and returns ranked results', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'search_memory');
+    assert.equal(m.args.query, 'database choice');
+    tab.send(JSON.stringify({ id: m.id, result: [
+      { id: 'mem-1', text: 'We use PostgreSQL.', score: 0.95 },
+      { id: 'mem-2', text: 'We use Redis for cache.', score: 0.72 },
+    ]}));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'search_memory', arguments: { query: 'database choice' } });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].id, 'mem-1');
+  tab.close();
+  bridge.close();
+});
+
+test('update_memory sends correct id and text, returns new memory id', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'update_memory');
+    assert.equal(m.args.id, 'mem-abc');
+    assert.equal(m.args.text, 'Updated: we use PostgreSQL 16.');
+    tab.send(JSON.stringify({ id: m.id, result: { id: 'mem-def', parentId: 'mem-abc' } }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'update_memory',
+    arguments: { id: 'mem-abc', text: 'Updated: we use PostgreSQL 16.' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.parentId, 'mem-abc');
+  tab.close();
+  bridge.close();
+});
+
+test('get_project_context Tier 1 (no type) forwards project_id only', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'get_project_context');
+    assert.equal(m.args.project_id, 'my-app');
+    assert.equal(m.args.type, undefined);
+    tab.send(JSON.stringify({ id: m.id, result: 'decision(2) · plan(3)\n[1] Use PostgreSQL\n[2] Use Vite' }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'get_project_context',
+    arguments: { project_id: 'my-app' },
+  });
+  assert.equal(r.result.isError, undefined);
+  assert.match(r.result.content[0].text, /decision/);
+  tab.close();
+  bridge.close();
+});
+
+test('get_project_context Tier 2 (with type) forwards type to tab', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'get_project_context');
+    assert.equal(m.args.project_id, 'my-app');
+    assert.equal(m.args.type, 'decision');
+    tab.send(JSON.stringify({ id: m.id, result: [{ id: 'mem-1', text: 'Use PostgreSQL.', type: 'decision' }] }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'get_project_context',
+    arguments: { project_id: 'my-app', type: 'decision' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result[0].type, 'decision');
+  tab.close();
+  bridge.close();
+});
+
+test('add_plan_item relays and returns new item id', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'add_plan_item');
+    assert.equal(m.args.project_id, 'my-app');
+    assert.equal(m.args.text, 'Add OAuth login');
+    tab.send(JSON.stringify({ id: m.id, result: { id: 'plan-1', text: 'Add OAuth login' } }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'add_plan_item',
+    arguments: { project_id: 'my-app', text: 'Add OAuth login' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.id, 'plan-1');
+  tab.close();
+  bridge.close();
+});
+
+test('complete_plan_item marks item done with completed_at', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'complete_plan_item');
+    assert.equal(m.args.id, 'plan-1');
+    tab.send(JSON.stringify({ id: m.id, result: { id: 'plan-1', completed_at: 1700000000000 } }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'complete_plan_item',
+    arguments: { id: 'plan-1' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.ok(result.completed_at > 0);
+  tab.close();
+  bridge.close();
+});
+
+test('list_projects returns project list', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'list_projects');
+    tab.send(JSON.stringify({ id: m.id, result: [
+      { id: 'my-app', name: 'My App', memory_count: 5 },
+      { id: 'other', name: 'Other Project', memory_count: 2 },
+    ]}));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'list_projects', arguments: {} });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].id, 'my-app');
+  tab.close();
+  bridge.close();
+});

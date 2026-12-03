@@ -63,7 +63,7 @@ const { version: VERSION } = JSON.parse(
 
 export const DEFAULT_PORT = 9334;
 export const DEFAULT_ORIGINS = [
-  'https://pdf-search-79n.pages.dev',
+  'https://pagehound.dev',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'http://localhost:5174',
