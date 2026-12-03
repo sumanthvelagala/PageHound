@@ -268,6 +268,7 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # production build → dist/
 npm test         # 224 unit tests (vitest)
+node --test ../bridge/test/bridge.test.mjs  # 23 bridge integration tests
 npm run test:e2e # 41 Playwright E2E tests (requires npm run dev running)
 npx tsx eval.ts                # PDF search eval — 70 questions, Recall@K
 npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 128/64)
@@ -295,7 +296,7 @@ claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
 cd bridge
 node src/cli.mjs                # MCP relay on ws://127.0.0.1:9334
 node src/cli.mjs --port 9335    # custom port
-node --test test/bridge.test.mjs  # 13 bridge integration tests
+node --test test/bridge.test.mjs  # 23 bridge integration tests
 ```
 
 > **Note:** The bridge uses `ws://` (not `wss://`), so the browser app must be opened over `http://` or `https://pagehound.dev` (which allows localhost WebSocket connections). `ws://127.0.0.1` is exempt from mixed-content rules in all major browsers.
@@ -315,7 +316,7 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 | `pdfRenderer.ts` | PDF.js wrapper — loads PDFs, renders pages to canvas at 2× DPI, highlights matched chunks |
 | `chunker.ts` | Sliding window chunker (128 tokens, 32 overlap) — returns `{text, page}` pairs |
 | `rrf.ts` | Reciprocal Rank Fusion — 2:1 dense:BM25 weighting, k=60 |
-| `style.css` | All UI styles — dark/light mode, drawer, tabs, badges, storage bar |
+| `style.css` | All UI styles — light mode only, drawer, tabs, drop zone, badges, storage bar |
 | `storage.test.ts` | Unit tests for all storage functions (documents, memories, projects, snapshots, export/import) |
 | `mcpBridge.test.ts` | Unit tests for bridge dispatch — all 18 tools, arg validation, agent passthrough |
 | `eval.ts` | PDF search eval — 70 questions, Recall@K, chunk-size sweep |
@@ -351,7 +352,7 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 
 | File | Purpose |
 |---|---|
-| `bridge.test.mjs` | Integration tests — MCP protocol, relay, timeout, arg validation, CLAUDE.md injection |
+| `bridge.test.mjs` | 23 integration tests — MCP protocol, relay, all 12 core tool round-trips, timeout, arg validation, CLAUDE.md injection |
 
 ---
 

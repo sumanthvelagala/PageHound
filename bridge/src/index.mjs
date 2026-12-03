@@ -107,44 +107,37 @@ export const TOOLS = [
   {
     name: 'store_memory',
     description:
-      'Persist a fact, preference, decision, or lesson to the user\'s private memory store. ' +
-      'Memories persist across sessions and are shared with all connected AI agents. ' +
-      '\n\nALWAYS call this when you learn: a user or team preference, a project design decision, ' +
-      'something the user explicitly asks you to remember, a recurring pattern, or a lesson from a bug or failure. ' +
-      '\n\nPick `type` carefully — it controls how the memory should be managed:\n' +
-      '• "fact" — general piece of information. Update with update_memory if it becomes outdated.\n' +
-      '• "preference" — a user or team preference on a single topic (e.g. "always use tabs"). ' +
-        'Only ONE preference per topic. When the preference changes, call relate_memories(new, old, "SUPERSEDES") then delete_memory(old).\n' +
-      '• "architectural_decision" — a design or technology choice (e.g. "we use PostgreSQL, not MySQL"). ' +
-        'Deletion is blocked by the system. When a decision is reversed, store the new decision and call relate_memories(new, old, "SUPERSEDES").\n' +
-      '• "lesson" — something learned from a failure, bug, or surprise. ' +
-        'Deletion is blocked by the system. Add a new lesson instead of trying to remove an old one.\n' +
-      '• "constraint" — a hard non-negotiable requirement. ' +
-        'When new information conflicts with OR replaces an existing constraint: ' +
-        '(1) store/update_memory with the corrected value, ' +
-        '(2) ALWAYS call relate_memories(new_id, old_id, "CONTRADICTS") to record the conflict — do NOT skip this step.',
+      'Persist a memory across sessions. Shared with all connected agents.\n\n' +
+      'ALWAYS call search_memory(query) first — if >0.92 similarity exists, call update_memory instead.\n\n' +
+      'Scope:\n' +
+      '• No project set → global (facts, preferences, cross-project lessons)\n' +
+      '• After set_project → project-scoped (decisions, plans, architecture, scope, lessons, constraints)\n\n' +
+      'Pick `type` — controls retention and update rules (see enum description).',
     inputSchema: {
       type: 'object',
       properties: {
-        text: { type: 'string', description: 'The memory to store. Write it as a complete, self-contained sentence.' },
+        text: { type: 'string', description: 'Complete, self-contained sentence.' },
         type: {
           type: 'string',
           enum: ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
                  'architecture', 'scope', 'current', 'plan', 'decision'],
           description:
-            'Memory type — controls retention and update behaviour. Defaults to "fact".\n' +
-            'Project memory types (use with project_id):\n' +
-            '• "current" — what\'s being worked on NOW. Only one per project — auto-replaces previous.\n' +
-            '• "plan" — roadmap item. Use complete_plan_item() to close it; deletion is not recommended.\n' +
-            '• "decision" — append-only design/tech choice. When reversed, store new + SUPERSEDES old.\n' +
-            '• "architecture" — versioned component/file map. Update with update_memory.\n' +
-            '• "scope" — versioned in/out-of-scope definition.\n' +
-            'BEFORE storing: call search_memory(query) — if >0.92 similar exists, UPDATE instead.',
+            'Defaults to "fact". Controls retention:\n' +
+            '• fact — general info, update when outdated\n' +
+            '• preference — one per topic; when changed: SUPERSEDES old + delete old\n' +
+            '• architectural_decision — append-only, deletion blocked; reversed: store new + SUPERSEDES old\n' +
+            '• lesson — immutable record, deletion blocked; add new lessons instead\n' +
+            '• constraint — hard requirement; when conflicts: relate_memories(new, old, CONTRADICTS)\n' +
+            '• decision — project-scoped append-only choice\n' +
+            '• architecture — versioned; use update_memory to revise\n' +
+            '• scope — versioned in/out-of-scope; use update_memory\n' +
+            '• current — one per project, auto-replaces previous; prefer update_current_work\n' +
+            '• plan — roadmap task; close with complete_plan_item, never delete',
         },
         tags: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Optional labels, e.g. ["auth", "project:my-app"]. Used for filtering in list_memories.',
+          description: 'Optional labels for filtering.',
         },
       },
       required: ['text'],
@@ -153,13 +146,15 @@ export const TOOLS = [
   {
     name: 'search_memory',
     description:
-      'Semantic search over stored memories. ' +
-      'ALWAYS call this at the start of a conversation or before answering questions that may benefit from past context. ' +
-      'Memories are shared across all connected AI agents and persist across sessions.',
+      'Semantic search over global memories + current project memories.\n\n' +
+      'Call this:\n' +
+      '• Before store_memory — dedup guard (>0.92 similarity → update_memory instead)\n' +
+      '• To recall a fact, preference, or lesson mid-task\n\n' +
+      'For structured project memory (decisions, plans, architecture) use get_project_context — not this.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'What to look for in stored memories.' },
+        query: { type: 'string', description: 'What to look for.' },
         k: { type: 'integer', minimum: 1, maximum: 20, description: 'Number of results (default 5).' },
       },
       required: ['query'],
@@ -222,14 +217,16 @@ export const TOOLS = [
   },
   {
     name: 'list_projects',
-    description: 'List all memory projects with their memory counts. Use this to find project IDs before calling set_project.',
+    description: 'List all projects with memory counts. Call before set_project if you need to find an existing project ID.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'set_project',
     description:
-      'Set the active project context. All subsequent store_memory and update_memory calls will be tagged with this project. ' +
-      'Creates the project if it does not exist. Pass an empty id to clear the active project.',
+      'Set the active project. Call at session start when working on a known project.\n\n' +
+      'Effect: all subsequent store_memory calls are tagged with this project. ' +
+      'Auto-writes a CLAUDE.md block with compact project context (read for free on next session). ' +
+      'Creates project if it does not exist. Pass empty id to clear.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -256,10 +253,8 @@ export const TOOLS = [
   {
     name: 'get_memory_summary',
     description:
-      'Return a structured overview of all stored memories: total count, breakdown by type, ' +
-      'breakdown by project, and the top 10 most-used tags. ' +
-      'Call this at the start of a session before writing new memories so you can orient yourself, ' +
-      'spot gaps, and avoid creating duplicates.',
+      'Structured overview: total count, breakdown by type and project, top 10 tags. ' +
+      'Call at session start to orient before writing, or when you want a quick count without loading all content.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -288,18 +283,11 @@ export const TOOLS = [
   {
     name: 'get_project_context',
     description:
-      'Tiered project memory loader — the primary way to read project memory.\n\n' +
-      'No type (Tier 1): returns a compact index with one-line preview per memory and type counts. ' +
-      '~200-400 tokens. Call this at session start or when switching tasks.\n\n' +
-      'With type (Tier 2): returns the full text of all memories of that type. ' +
-      'Only drill in when you need the detail.\n\n' +
-      'Type values: "decision" · "architecture" · "scope" · "plan" · "lesson" · "constraint" · "current"\n\n' +
-      'WHEN TO CALL:\n' +
-      '• Starting a task → get_project_context() for the index\n' +
-      '• Before a design choice → get_project_context("decision") to avoid repeating old decisions\n' +
-      '• Touching architecture → get_project_context("architecture")\n' +
-      '• Confused about scope → get_project_context("scope")\n' +
-      '• Counts in Tier 1 show >0 for a type you need → drill in',
+      'Primary way to read structured project memory — decisions, architecture, scope, plans, lessons, constraints.\n\n' +
+      'No type → compact index (~200-400 tokens): one-line preview per memory + type counts. Call at session start.\n' +
+      'With type → full text for that type only. Drill in when Tier 1 counts show >0 for a type you need.\n\n' +
+      'Types: decision · architecture · scope · plan · lesson · constraint · current\n\n' +
+      'Use this for project knowledge. Use search_memory for ad-hoc recall or cross-project queries.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -317,10 +305,9 @@ export const TOOLS = [
   {
     name: 'update_current_work',
     description:
-      'Replace the single "current work" entry for the active project. ' +
-      'There is always exactly one — calling this auto-retires the previous one. ' +
-      'Call this whenever you switch tasks or start something new.\n\n' +
-      'WHEN TO CALL: switching task focus, starting a new subtask, or at the end of a session to record where you left off.',
+      'Replace the "current work" entry for the project — always exactly one, auto-retires the previous. ' +
+      'Call when switching tasks, starting a subtask, or at session end to record where you left off. ' +
+      'Also rewrites the CLAUDE.md block.',
     inputSchema: {
       type: 'object',
       properties: {
