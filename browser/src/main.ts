@@ -115,9 +115,6 @@ const storageFill      = document.getElementById('storage-bar-fill')!;
 const storageUsed      = document.getElementById('storage-used')!;
 const storageQuota     = document.getElementById('storage-quota')!;
 const trashBadge       = document.getElementById('trash-badge')!;
-const aboutBtn         = document.getElementById('about-btn')!;
-const modalBackdrop    = document.getElementById('modal-backdrop')!;
-const modalClose       = document.getElementById('modal-close')!;
 const pdfViewerBackdrop = document.getElementById('pdf-viewer-backdrop')!;
 const pdfViewerClose   = document.getElementById('pdf-viewer-close')!;
 const pdfViewerFrame   = document.getElementById('pdf-viewer-frame') as HTMLIFrameElement;
@@ -1561,13 +1558,6 @@ importFileInput.addEventListener('change', async () => {
     console.error('Import failed:', err);
     setHint('Import failed — invalid backup file.');
   }
-});
-
-// ── about modal ───────────────────────────────────────────────────────────────
-aboutBtn.addEventListener('click', () => modalBackdrop.removeAttribute('hidden'));
-modalClose.addEventListener('click', () => modalBackdrop.setAttribute('hidden', ''));
-modalBackdrop.addEventListener('click', e => {
-  if (e.target === modalBackdrop) modalBackdrop.setAttribute('hidden', '');
 });
 
 // ── IndexedDB restore ─────────────────────────────────────────────────────────

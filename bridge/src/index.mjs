@@ -437,35 +437,12 @@ export function createBridge({
   let tabInfo = null;        // from "hello"
   let agentName = 'agent';   // from MCP initialize clientInfo
   let nextId = 1;
-  const pending = new Map();          // id -> {resolve, reject, timer}  (tab calls)
-  const pendingSampling = new Map();  // id -> {resolve, reject}          (MCP sampling)
+  const pending = new Map();   // id -> {resolve, reject, timer}  (tab calls)
   let listenError = null;
 
   // ── WebSocket side ──────────────────────────────────────────────────────────
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
-
-    // POST /api/extract — benchmark/supervisor test endpoint
-    // Calls sample() → sampling/createMessage → Claude Code inference
-    if (req.method === 'POST' && url.pathname === '/api/extract') {
-      res.setHeader('Content-Type', 'application/json');
-      let body = '';
-      req.on('data', chunk => { body += chunk; });
-      req.on('end', async () => {
-        try {
-          const { systemPrompt, userContent, maxTokens = 1500 } = JSON.parse(body);
-          const result = await sample({
-            systemPrompt,
-            messages: [{ role: 'user', content: { type: 'text', text: userContent } }],
-            maxTokens,
-          });
-          res.writeHead(200).end(JSON.stringify({ result }));
-        } catch (err) {
-          res.writeHead(500).end(JSON.stringify({ error: err.message }));
-        }
-      });
-      return;
-    }
 
     if (serveDir) return serveStatic(req, res, serveDir);
     res.writeHead(404).end();
@@ -567,31 +544,6 @@ export function createBridge({
     }
   }
 
-  // ── MCP sampling (server → client, then awaits response) ────────────────────
-  // Called by supervisor to run inference via the connected MCP client.
-  function sample({ systemPrompt, messages, maxTokens = 1000 }) {
-    return new Promise((resolve, reject) => {
-      const sid = String(nextId++);
-      pendingSampling.set(sid, { resolve, reject });
-      write({
-        jsonrpc: '2.0',
-        id: sid,
-        method: 'sampling/createMessage',
-        params: {
-          messages,
-          maxTokens,
-          ...(systemPrompt ? { systemPrompt } : {}),
-        },
-      });
-      // 60s timeout for sampling (LLM inference can be slow)
-      setTimeout(() => {
-        if (!pendingSampling.has(sid)) return;
-        pendingSampling.delete(sid);
-        reject(new Error('sampling/createMessage timed out after 60s'));
-      }, 60_000);
-    });
-  }
-
   const rl = readline.createInterface({ input, crlfDelay: Infinity });
   rl.on('line', line => {
     if (!line.trim()) return;
@@ -600,23 +552,12 @@ export function createBridge({
     const { id, method, params } = msg;
     const isRequest = id !== undefined && id !== null;
 
-    // Handle sampling responses from the MCP client
-    if (!method && id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
-      const sp = pendingSampling.get(String(id));
-      if (sp) {
-        pendingSampling.delete(String(id));
-        if (msg.error) sp.reject(new Error(msg.error.message ?? JSON.stringify(msg.error)));
-        else sp.resolve(msg.result?.content?.text ?? JSON.stringify(msg.result));
-        return;
-      }
-    }
-
     switch (method) {
       case 'initialize':
         if (params?.clientInfo?.name) agentName = params.clientInfo.name;
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
-          capabilities: { tools: {}, sampling: {} },
+          capabilities: { tools: {} },
           serverInfo: { name: 'pdf-search-bridge', version: VERSION },
         });
       case 'ping':       return isRequest && reply(id, {});
@@ -635,7 +576,6 @@ export function createBridge({
     get listenError() { return listenError; },
     closed: new Promise(resolve => rl.once('close', resolve)),
     callTab,
-    sample,
     close() {
       rl.close();
       tab?.close(1001, 'bridge shutting down');

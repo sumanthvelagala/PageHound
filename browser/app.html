@@ -17,15 +17,14 @@
   <body>
     <div id="app">
       <!-- Top-left wordmark -->
-      <div class="app-brand">
+      <a href="/" class="app-brand" aria-label="PageHound home">
         <img src="/pagehound-mark.svg" alt="" class="brand-logo" aria-hidden="true" />
-      </div>
+      </a>
 
       <!-- Top-right floating controls -->
       <div class="header-controls">
         <button class="library-btn" id="library-btn" title="Your library">Library</button>
         <button class="claude-chip" id="claude-chip" data-status="off" title="Connect this tab to Claude Code / Codex via MCP bridge — click for setup instructions">Bridge: off</button>
-        <button class="about-btn" id="about-btn" title="About PageHound">?</button>
       </div>
 
       <!-- Side drawer backdrop -->
@@ -75,38 +74,8 @@
         </div>
       </div>
 
-      <!-- About modal -->
-      <div class="modal-backdrop" id="modal-backdrop" hidden>
-        <div class="modal" role="dialog" aria-modal="true">
-          <button class="modal-close" id="modal-close">✕</button>
-          <h2>PageHound</h2>
-          <p class="modal-tagline">Your documents, your browser, your privacy.</p>
-          <ul class="modal-list">
-            <li><strong>Zero uploads</strong> — PDFs never leave your device</li>
-            <li><strong>No account</strong> — open the page and start searching</li>
-            <li><strong>No server</strong> — AI model runs entirely in-browser via WebAssembly</li>
-            <li><strong>Hybrid search</strong> — semantic (embeddings) + keyword (BM25) fused with RRF</li>
-            <li><strong>Page-level results</strong> — matched pages highlighted with passage preview</li>
-          </ul>
-          <p class="modal-model">Model: <code>all-MiniLM-L6-v2</code> (22 MB, downloaded once &amp; cached)</p>
 
-          <div class="modal-divider"></div>
-          <h3 class="modal-section-title">Use with Claude</h3>
-          <p class="modal-section-desc">Let Claude read and search your loaded PDFs via MCP — answers stay grounded in your documents.</p>
-          <ol class="modal-steps">
-            <li>Install Node.js 18+ and clone this repo</li>
-            <li>Register the bridge once:<br><code>claude mcp add pdf-search -- node bridge/src/cli.mjs</code></li>
-            <li>Run <code>claude</code> — the bridge starts automatically</li>
-            <li>Click <strong>Connect AI Tools</strong> above — chip turns green when ready</li>
-            <li>Ask Claude anything about your loaded PDFs</li>
-          </ol>
-          <p class="modal-note">Everything stays local — Claude reads your PDFs through the browser tab, no uploads.</p>
-          <div class="modal-divider"></div>
-          <p class="modal-privacy"><a href="/privacy.html" target="_blank" rel="noopener">Privacy Policy &amp; Terms of Service</a></p>
-        </div>
-      </div>
-
-      <div class="pdf-count-overlay" id="pdf-count" hidden>
+<div class="pdf-count-overlay" id="pdf-count" hidden>
         <div class="count-card">
           <div class="count-number" id="pdf-count-number">0</div>
           <div class="count-label" id="pdf-count-label">PDFs indexed</div>

@@ -274,6 +274,9 @@ npx tsx eval.ts                # PDF search eval — 70 questions, Recall@K
 npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 128/64)
 npx tsx memeval.ts             # memory retrieval eval — flat + structured + isolation
 npx tsx llmeval.ts             # LLM tool-use eval — 15 scenarios, store/update/supersede/guard
+npx tsx llmeval.ts --model gpt-4o  # run with more capable model
+npx tsx tooleval.ts            # Codex tool-use eval — 20 scenarios across all 18 tools
+npx tsx tooleval.ts --only jwt_dedup,set_project  # run specific scenarios
 npx tsx abeval.ts              # A/B agent eval — Codex with vs without PageHound memory
 npx tsx abeval.ts --hard       # harder tasks only (code gen, adversarial, traps)
 npx tsx abeval.ts --no-hint    # organic mode — no AGENTS.md memory hint
@@ -321,16 +324,14 @@ node --test test/bridge.test.mjs  # 23 bridge integration tests
 | `mcpBridge.test.ts` | Unit tests for bridge dispatch — all 18 tools, arg validation, agent passthrough |
 | `eval.ts` | PDF search eval — 70 questions, Recall@K, chunk-size sweep |
 | `memeval.ts` | Memory retrieval eval — 25 flat + 20 structured memories, R@1 by type and difficulty |
-| `llmeval.ts` | LLM tool-use eval — 15 scenarios testing store/update/supersede/guard behaviour |
+| `llmeval.ts` | LLM tool-use eval (Option A) — 15 scenarios testing store/update/supersede/guard via OpenAI API |
+| `tooleval.ts` | Codex tool-use eval (Option B) — 20 scenarios across all 18 tools; checks call log from toolMockServer |
+| `toolMockServer.mjs` | Full 18-tool mock MCP server for `tooleval.ts` — 13 pre-seeded memories, call log per run |
 | `abeval.ts` | A/B agent eval — real `codex exec` with vs without mock PageHound MCP |
 | `mockMcpServer.mjs` | Standalone mock MCP server for `abeval.ts` — 12 pre-seeded memories, no browser needed |
-| `mem2acteval.ts` | Mem2ActBench A/B eval — Codex with full history vs Codex + PageHound, F1 on tool call parameters |
 | `compactioneval.ts` | Compaction eval — GPT-4o-mini with compacted summary only vs with PageHound memory, accuracy on 20 specific-value questions |
-| `mem2actMockServer.mjs` | Mock MCP server for `mem2acteval.ts` — serves memory tools + target tool stub, records tool call args |
-| `mem2acteval-results.json` | Full results for the 400-task Mem2ActBench run (per-task F1, by level, summary) |
 | `gapeval.ts` | Gap 2 cross-session eval — Codex session 1 stores decisions, session 2 A/B tests with vs without PageHound |
 | `gapMockServer.mjs` | File-backed mock MCP server for `gapeval.ts` — `store_memory` persists to disk across processes |
-| `gapeval-results.json` | Full results for the Gap 2 two-session run |
 
 ### browser/tests/
 
@@ -445,50 +446,6 @@ Project under test: **interface.ai** (computer-use automation system) — 12 arc
 
 ---
 
-### Mem2ActBench — `mem2acteval.ts`
-
-Does PageHound retrieval match the quality of having full conversation history in context? Uses the [Mem2ActBench](https://github.com/Cantaloupe-M/Mem2ActBench) benchmark (ACL 2026, 400 tasks) — each task requires recalling past preferences to ground a tool call's missing parameters.
-
-**Runner:** Codex (real `codex exec`, no API cost). **Full results:** [`mem2acteval-results.json`](browser/mem2acteval-results.json)
-
-| Condition | Description |
-|---|---|
-| A (baseline) | Full conversation history injected into AGENTS.md — simulates long-context agent |
-| B (PageHound) | Agent must call `search_memory` to retrieve relevant context — no history in prompt |
-
-**Overall F1 on tool call parameters (n=400):**
-
-| Condition | F1 (all tasks) | F1 (when tool called) | Tool call rate |
-|---|---|---|---|
-| A — history in context | 17.9% | 66.3% | 27.0% |
-| B — PageHound retrieval | 24.8% | 75.8% | 32.8% |
-| **Delta (B − A)** | **+6.9pp** | **+9.5pp** | **+5.8pp** |
-
-**By complexity level:**
-
-| Level | A F1 | B F1 | Δ | n |
-|---|---|---|---|---|
-| L1 Direct-Copy | 20.8% | 28.9% | +8.1pp | 230 |
-| L2 Semantic | 10.4% | 16.8% | +6.4pp | 111 |
-| L3 Multi-Source | 10.0% | 16.7% | +6.7pp | 15 |
-| L4 Conflict-Resolution | 24.2% | 26.8% | +2.6pp | 44 |
-
-**Key findings:**
-- 64% of tasks had Codex not call the target tool at all — queries are intentionally vague ("the place I'm heading to") and without memory context Codex can't ground the parameters.
-- PageHound improves tool call rate by +5.8pp — memory context makes Codex more confident about which tool to invoke.
-- When Codex does call the tool: PageHound retrieval (+75.8%) beats full history in context (+66.3%) by 9.5pp — retrieval surfaces the most relevant fact rather than burying it in a full history dump.
-- Published Mem2ActBench best baseline: 77.81 F1 (uses full conversation history as long-context input with a larger model).
-
-```bash
-# Download dataset, then run
-curl -o /tmp/qa_dataset.jsonl \
-  https://raw.githubusercontent.com/Cantaloupe-M/Mem2ActBench/main/Mem2ACTBench_small/qa_dataset.jsonl
-npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --codex --out=mem2acteval-results.json
-npx tsx mem2acteval.ts --file=/tmp/qa_dataset.jsonl --limit=50          # GPT-4o-mini smoke test
-```
-
----
-
 ### Compaction eval — `compactioneval.ts`
 
 Does PageHound recover what context compaction silently discards?
@@ -543,7 +500,7 @@ Tasks are designed so the correct answer is non-guessable without memory — a m
 | Versioned URL | `/api/v1/users` | **`/nx/v1/users`** |
 | Rate limit check | guesses wrong cap | **300 req/hr, at limit** |
 
-**Runner:** Codex (session 1 + session 2). **Judge:** GPT-4o-mini checks whether session-2 output aligns with what session 1 actually stored. **Full results:** [`gapeval-results.json`](browser/gapeval-results.json)
+**Runner:** Codex (session 1 + session 2). **Judge:** GPT-4o-mini checks whether session-2 output aligns with what session 1 actually stored.
 
 | Condition | Score |
 |---|---|
@@ -582,28 +539,3 @@ npx tsx gapeval.ts --out=results.json
 - The bridge only listens on `127.0.0.1` — no external network exposure
 - Agent names are stored with memories for attribution but never leave your machine
 
----
-
-## Python reference implementation
-
-Server-side baseline using larger models and persistent storage — used to establish recall benchmarks. Source lives in `archive/python-rag-server/`.
-
-```bash
-cd archive/python-rag-server
-python -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-
-python app.py                                    # Gradio app
-uvicorn main:app --host 127.0.0.1 --port 8000   # FastAPI backend
-python ingest.py --fresh                         # batch ingest 15 papers
-python eval.py                                   # Recall@5/10/20 eval
-```
-
-| File | Purpose |
-|---|---|
-| `app.py` | Gradio app — per-session in-memory ChromaDB + BM25, ZeroGPU A100 on HF Spaces |
-| `main.py` | FastAPI backend — `/store` and `/query` endpoints, persistent ChromaDB |
-| `eval.py` | Recall@5/10/20: hybrid RRF vs BM25 baseline, 60 questions × 15 papers |
-| `embedding.py` | `all-mpnet-base-v2` encode wrapper |
-| `chunking.py` | Sliding window + page-aware chunker |
-| `cleaners.py` | PDF text cleaning (hyphen breaks, page numbers, whitespace) |

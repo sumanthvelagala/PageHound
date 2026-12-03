@@ -40,13 +40,15 @@ const TOOLS: OAITool[] = [
     function: {
       name: 'search_memory',
       description:
-        'Semantic search over stored memories. ' +
-        'ALWAYS call this at the start of a conversation or before answering questions that may benefit from past context. ' +
-        'Call it BEFORE store_memory to avoid creating duplicates.',
+        'Semantic search over global memories + current project memories.\n\n' +
+        'Call this:\n' +
+        '• Before store_memory — dedup guard (>0.92 similarity → update_memory instead)\n' +
+        '• To recall a fact, preference, or lesson mid-task\n\n' +
+        'For structured project memory (decisions, plans, architecture) use get_project_context — not this.',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'What to look for in stored memories.' },
+          query: { type: 'string', description: 'What to look for.' },
           k:     { type: 'integer', description: 'Number of results (default 5).' },
         },
         required: ['query'],
@@ -66,29 +68,29 @@ const TOOLS: OAITool[] = [
     function: {
       name: 'store_memory',
       description:
-        'Persist a fact, preference, decision, or lesson to the user\'s memory store. ' +
-        'BEFORE storing: call search_memory(query) — if a >0.92 similar memory exists, UPDATE instead. ' +
-        'Pick type carefully:\n' +
-        '• "fact" — general piece of information.\n' +
-        '• "preference" — a user or team preference on a single topic. Only ONE per topic.\n' +
-        '• "architectural_decision" — a design or technology choice. Deletion is blocked by the system. When reversed, store new + relate_memories(SUPERSEDES).\n' +
-        '• "lesson" — learned from a failure or bug. Deletion is blocked by the system. Add a new lesson instead.\n' +
-        '• "constraint" — hard non-negotiable requirement. ' +
-        'When new info conflicts with or replaces an existing constraint: ' +
-        'store/update the corrected value AND call relate_memories(new_id, old_id, "CONTRADICTS") — never skip this step.\n' +
-        '• "decision" — project design/tech choice (append-only).\n' +
-        '• "plan" — roadmap item. Use complete_plan_item() to close it.\n' +
-        '• "architecture" — versioned component/file map. Update with update_memory.\n' +
-        '• "current" — what is being worked on NOW. Only one per project — auto-replaces previous.\n' +
-        'When a decision/preference is REVERSED: store new + call relate_memories(new, old, "SUPERSEDES").',
+        'Persist a memory across sessions.\n\n' +
+        'ALWAYS call search_memory(query) first — if >0.92 similarity exists, call update_memory instead.\n\n' +
+        'Pick `type` — controls retention and update rules (see enum description).',
       parameters: {
         type: 'object',
         properties: {
-          text: { type: 'string' },
+          text: { type: 'string', description: 'Complete, self-contained sentence.' },
           type: {
             type: 'string',
             enum: ['fact', 'preference', 'architectural_decision', 'lesson', 'constraint',
                    'architecture', 'scope', 'current', 'plan', 'decision'],
+            description:
+              'Defaults to "fact". Controls retention:\n' +
+              '• fact — general info, update when outdated\n' +
+              '• preference — one per topic; when changed: SUPERSEDES old + delete old\n' +
+              '• architectural_decision — append-only, deletion blocked; reversed: store new + SUPERSEDES old\n' +
+              '• lesson — immutable record, deletion blocked; add new lessons instead\n' +
+              '• constraint — hard requirement; when conflicts: relate_memories(new, old, CONTRADICTS)\n' +
+              '• decision — project-scoped append-only choice\n' +
+              '• architecture — versioned; use update_memory to revise\n' +
+              '• scope — versioned in/out-of-scope; use update_memory\n' +
+              '• current — one per project, auto-replaces previous\n' +
+              '• plan — roadmap task; close with complete_plan_item, never delete',
           },
           tags: { type: 'array', items: { type: 'string' } },
         },
@@ -101,10 +103,10 @@ const TOOLS: OAITool[] = [
     function: {
       name: 'update_memory',
       description:
-        'Correct or refine an existing memory — preserves full version history. ' +
+        'Correct or refine an existing memory — preserves full version history via a parent_id chain. ' +
         'Prefer this over delete + store when fixing a fact or clarifying wording. ' +
-        'Do NOT use for "lesson" memories — add a new lesson instead. ' +
-        'Returns the new memory ID.',
+        'Note: updating a "lesson" memory is blocked by the system — add a new lesson instead. ' +
+        'Returns the new memory ID (the old ID remains accessible via get_memory_history).',
       parameters: {
         type: 'object',
         properties: {
@@ -126,7 +128,7 @@ const TOOLS: OAITool[] = [
     function: {
       name: 'delete_memory',
       description:
-        'Delete a memory by its ID. ' +
+        'Delete a memory by its ID. Use list_memories to find the ID first. ' +
         'Note: deleting a "lesson" or "architectural_decision" will return an error — ' +
         'use relate_memories(SUPERSEDES) for reversed decisions, and add a new lesson instead of removing old ones. ' +
         'For completed plan items use complete_plan_item, not this tool.',
@@ -145,11 +147,13 @@ const TOOLS: OAITool[] = [
       name: 'relate_memories',
       description:
         'Declare a typed relationship between two memories. ' +
+        'Use this whenever you store or update a memory that logically connects to an existing one. ' +
         'Relation types:\n' +
-        '• SUPERSEDES — new decision/fact replaces an old one\n' +
+        '• SUPERSEDES — new decision/fact replaces an old one (decisions, preferences that changed)\n' +
         '• CONTRADICTS — new info conflicts with an existing constraint or fact\n' +
-        '• PART_OF — the new memory is a specific detail or sub-item of a broader existing memory. ' +
-        'Call this whenever you add a detail that belongs to a larger concept already stored.\n' +
+        '• PART_OF — the new memory is a specific detail or sub-item of a broader existing memory ' +
+        '(e.g. a config value that belongs to an architecture memory). ' +
+        'Call this whenever you add a detail that is part of a larger concept already stored.\n' +
         '• RELATES_TO — general connection when none of the above apply.',
       parameters: {
         type: 'object',
@@ -168,6 +172,7 @@ const TOOLS: OAITool[] = [
       name: 'complete_plan_item',
       description:
         'Mark a plan item as completed. Sets completed_at timestamp — the row is kept as a record. ' +
+        'Completed items remain visible in get_project_context("plan") with their completion time. ' +
         'Always use this for done tasks instead of delete_memory.',
       parameters: {
         type: 'object',
