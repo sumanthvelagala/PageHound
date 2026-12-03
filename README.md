@@ -1,6 +1,6 @@
 # PageHound — Private AI Memory + PDF Search
 
-**Live:** https://pdf-search-79n.pages.dev
+**Live:** https://pagehound.dev
 
 Search your PDFs and give AI agents a persistent, shared memory — all running privately in your browser. No account, no server, no uploads.
 
@@ -43,7 +43,6 @@ Search your PDFs and give AI agents a persistent, shared memory — all running 
 │  • Captures agent identity from MCP initialize → clientInfo.name   │
 │  • Validates tool args before forwarding                            │
 │  • 30 s timeout, 60 kB result cap, one active tab at a time        │
-│  • Optionally serves browser/dist/ (--serve flag)                  │
 │  • Writes CLAUDE.md Tier 0 block after set_project /               │
 │    update_current_work (<!-- PageHound:start/end --> markers)       │
 └──────────────────────────┬──────────────────────────────────────────┘
@@ -287,20 +286,19 @@ claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
 ```
 
 **Each session:**
-1. Open the app and load PDFs — click **Connect AI Tools** in the header
-2. Run `claude` — bridge starts automatically, chip turns green
+1. Run `claude` — bridge starts automatically
+2. Open https://pagehound.dev/app — chip shows **Bridge: on** when connected
 3. Ask Claude anything about your PDFs or tell it to remember something
 
 **Run bridge manually:**
 ```bash
 cd bridge
 node src/cli.mjs                # MCP relay on ws://127.0.0.1:9334
-node src/cli.mjs --serve        # also serves browser/dist/ at http://localhost:9334
 node src/cli.mjs --port 9335    # custom port
 node --test test/bridge.test.mjs  # 13 bridge integration tests
 ```
 
-> **Note:** The bridge uses `ws://` (not `wss://`), so it only works when the browser app is served over `http://`. The hosted site at `https://pdf-search-79n.pages.dev` cannot connect to a local `ws://` server due to browser mixed-content rules. Use `--serve` for a fully local setup.
+> **Note:** The bridge uses `ws://` (not `wss://`), so the browser app must be opened over `http://` or `https://pagehound.dev` (which allows localhost WebSocket connections). `ws://127.0.0.1` is exempt from mixed-content rules in all major browsers.
 
 ---
 
@@ -347,7 +345,7 @@ node --test test/bridge.test.mjs  # 13 bridge integration tests
 |---|---|
 | `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio) + WebSocket tab relay, all 18 tool definitions, CLAUDE.md write logic, hard guards for lesson/architectural_decision deletion |
 | `ws.mjs` | Zero-dependency RFC 6455 WebSocket server |
-| `cli.mjs` | Entry point — `--port`, `--origin`, `--serve` flags |
+| `cli.mjs` | Entry point — `--port`, `--origin` flags |
 
 ### bridge/test/
 

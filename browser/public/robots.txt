@@ -1,4 +1,8 @@
 User-agent: *
 Allow: /
+Allow: /privacy.html
+Allow: /llms.txt
+Disallow: /app
+Disallow: /app.html
 
-Sitemap: https://pagehound.app/sitemap.xml
+Sitemap: https://pagehound.dev/sitemap.xml

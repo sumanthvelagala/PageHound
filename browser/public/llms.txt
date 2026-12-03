@@ -1,0 +1,72 @@
+# PageHound
+
+> Private in-browser RAG and persistent memory for AI coding agents via MCP. Drop PDFs into the browser app — Claude Code, Codex, Cursor, and any MCP client can search them mid-task and store decisions that survive across sessions. Everything runs locally; nothing leaves the user's device.
+
+PageHound has two distinct capabilities exposed over MCP:
+
+1. **Document RAG** — users load PDFs into the browser app; agents call `search_documents()` to retrieve exact passages with page numbers. Useful for API docs, internal specs, RFCs, research papers, or any reference material the agent needs to stay grounded in.
+
+2. **Persistent project memory** — agents store typed memories (decisions, plans, architecture, lessons, constraints) per project. Memories persist across sessions and are shared across all connected agents. A CLAUDE.md file is auto-written on `set_project` so agents get zero-token context injection at session start.
+
+## Setup
+
+The bridge is a zero-dependency Node.js process that connects the MCP client to the browser tab over localhost WebSocket.
+
+```
+git clone https://github.com/…/pagehound
+claude mcp add pdf-search -- node bridge/src/cli.mjs
+```
+
+Then open https://pagehound.dev/app in a browser tab. The bridge auto-connects.
+
+## Document tools
+
+- `search_documents(query, k?)` — hybrid semantic + BM25 search over loaded PDFs. Returns up to k passages (default 8) with file name, page number, and verbatim text. Call this whenever a task requires factual grounding in user-provided documents.
+- `list_documents()` — list all PDFs currently loaded in the browser tab, with page and passage counts.
+- `read_page(file, page)` — return the full indexed text of one page. Use after `search_documents` when you need more surrounding context.
+
+## Memory tools
+
+- `store_memory(text, type?, tags?)` — persist a memory. Always call `search_memory` first to avoid duplicates (deduplicate at >0.92 similarity). Types: `fact`, `preference`, `architectural_decision`, `lesson`, `constraint`, `current`, `plan`, `decision`, `architecture`, `scope`.
+- `search_memory(query, k?)` — semantic search over all stored memories. Call at session start and before answering questions that may benefit from prior context.
+- `update_memory(id, text, type?, tags?)` — correct or refine an existing memory while preserving full version history. Blocked for `lesson` type — add a new lesson instead.
+- `delete_memory(id)` — soft-delete a memory. Blocked for `lesson` and `architectural_decision` types. For reversed decisions use `relate_memories(SUPERSEDES)`.
+- `list_memories()` — list all memories with IDs, text previews, tags, and timestamps.
+- `relate_memories(from_id, to_id, relation_type)` — declare a typed relationship between two memories. Relation types: `SUPERSEDES` (new replaces old), `CONTRADICTS` (new conflicts with existing constraint/fact), `PART_OF` (new is a detail of broader memory), `RELATES_TO` (general connection).
+- `get_related_memories(id)` — return all memories connected to a given memory via declared relations.
+- `get_memory_history(id)` — return the full version history of a memory, newest first. Shows text, agent, and timestamp per version.
+- `get_memory_summary()` — structured overview: total count, breakdown by type, breakdown by project, top 10 tags. Call at session start to orient yourself.
+
+## Project memory tools
+
+- `list_projects()` — list all projects with memory counts.
+- `set_project(id, name?)` — set the active project. All subsequent `store_memory` calls are tagged with this project. Creates if not exists. Auto-writes CLAUDE.md with project context.
+- `get_project_context(project_id, type?)` — tiered loader. Without `type`: compact index (~200-400 tokens) with one-line preview per memory and type counts — call at session start. With `type`: full text of all memories of that type. Types: `decision`, `architecture`, `scope`, `plan`, `lesson`, `constraint`, `current`.
+- `update_current_work(project_id, text)` — replace the single "current work" entry for a project. Always exactly one — calling this auto-retires the previous. Call when switching tasks or at session end to record where you left off.
+- `add_plan_item(project_id, text, tags?)` — add a roadmap task to the project plan.
+- `complete_plan_item(id)` — mark a plan item done. Row is kept as a record with completion timestamp.
+
+## Memory type rules
+
+| Type | Behaviour |
+|------|-----------|
+| `current` | One per project. Auto-replaced by `update_current_work`. |
+| `plan` | Roadmap task. Close with `complete_plan_item`, not `delete_memory`. |
+| `decision` / `architectural_decision` | Append-only. When reversed: store new + `relate_memories(new, old, "SUPERSEDES")`. Deletion blocked. |
+| `lesson` | Immutable record. Deletion and updates blocked. Add new lessons instead. |
+| `constraint` | Hard requirement. When corrected: store/update new + `relate_memories(new, old, "CONTRADICTS")`. |
+| `preference` | One per topic. When changed: store new + relate SUPERSEDES + delete old. |
+| `architecture` / `scope` | Versioned. Update with `update_memory`. |
+| `fact` | General info. Update when outdated. |
+
+## Key agent behaviours
+
+- Always call `search_memory(query)` before storing a new memory — deduplicate at >0.92 cosine similarity.
+- Call `get_project_context(project_id)` at session start to get the compact index before drilling into specific types.
+- Call `search_documents(query)` whenever a task requires factual information from user-provided documents — do not rely on training data when docs are available.
+- Use `relate_memories` whenever a new memory logically connects to an existing one — this builds a knowledge graph that agents can traverse with `get_related_memories`.
+- Lessons and architectural decisions are never hard-deleted — this is intentional. The history is an asset.
+
+## Privacy
+
+All PDFs and memories are stored in the user's browser (OPFS + PGlite). The MCP bridge listens on 127.0.0.1 only. No data is sent to any server. PageHound has no backend.

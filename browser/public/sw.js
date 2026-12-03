@@ -69,7 +69,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       staleWhileRevalidate(request, SHELL_CACHE).then(res =>
         res.type === 'error' && request.mode === 'navigate'
-          ? caches.match(new URL('./', self.location).href).then(r => r || res)
+          ? caches.match(new URL('/app.html', self.location).href).then(r => r || res)
           : res,
       ),
     );

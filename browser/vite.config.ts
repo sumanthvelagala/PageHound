@@ -15,6 +15,16 @@ export default defineConfig({
         }
       },
     },
+    {
+      // In dev, rewrite /app to /app.html (production uses _redirects).
+      name: 'app-route',
+      configureServer(server) {
+        server.middlewares.use((req, _res, next) => {
+          if (req.url === '/app' || req.url === '/app/') req.url = '/app.html';
+          next();
+        });
+      },
+    },
   ],
   optimizeDeps: {
     exclude: ['@electric-sql/pglite'],
@@ -23,6 +33,11 @@ export default defineConfig({
     headers: {
       'Cross-Origin-Embedder-Policy': 'require-corp',
       'Cross-Origin-Opener-Policy': 'same-origin',
+    },
+  },
+  build: {
+    rollupOptions: {
+      input: new URL('app.html', import.meta.url).pathname,
     },
   },
   test: {

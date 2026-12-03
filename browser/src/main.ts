@@ -17,6 +17,7 @@ import {
 } from './storage';
 import { create, insertMultiple, search } from '@orama/orama';
 import { rrf } from './rrf';
+import { DEMO_PROJECT_ID, isDemoLoaded, loadDemoProject } from './demoData';
 
 // ── types ────────────────────────────────────────────────────────────────────
 interface StoredChunk extends Chunk {
@@ -107,8 +108,8 @@ const drawerEl         = document.getElementById('drawer')!;
 const drawerBackdrop   = document.getElementById('drawer-backdrop')!;
 const drawerClose      = document.getElementById('drawer-close')!;
 const drawerBody       = document.getElementById('drawer-body')!;
-const exportBtn        = document.getElementById('export-btn')!;
-const importTriggerBtn = document.getElementById('import-trigger-btn')!;
+const overflowBtn      = document.getElementById('drawer-overflow-btn')!;
+const overflowMenu     = document.getElementById('drawer-overflow-menu')!;
 const importFileInput  = document.getElementById('import-file-input') as HTMLInputElement;
 const storageFill      = document.getElementById('storage-bar-fill')!;
 const storageUsed      = document.getElementById('storage-used')!;
@@ -559,15 +560,15 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 const claudeChip = document.getElementById('claude-chip') as HTMLButtonElement;
 
 const CHIP_LABEL: Record<BridgeStatus, string> = {
-  off:        'Connect AI Tools',
-  connecting: 'Waiting for bridge…',
-  connected:  'AI Tools connected · click to disconnect',
+  off:        'Bridge: off',
+  connecting: 'Bridge: …',
+  connected:  'Bridge: on',
 };
 
 const CHIP_TOOLTIP: Record<BridgeStatus, string> = {
-  off:        'Connect this tab to an AI agent via MCP — click for setup instructions',
-  connecting: 'Waiting for the bridge — is `node bridge/src/cli.mjs` running?',
-  connected:  'AI agent connected and can search your PDFs',
+  off:        'Connect this tab to Claude Code / Codex via MCP bridge — click for setup instructions',
+  connecting: 'Waiting for bridge — is `node bridge/src/cli.mjs` running?',
+  connected:  'Bridge connected — your agent can search your PDFs and access memory',
 };
 
 async function buildClaudeMdBlock(projectId: string): Promise<string> {
@@ -827,7 +828,7 @@ claudeChip.title = CHIP_TOOLTIP.off;
 if (loadPref()) mcp.enable();
 
 // ── drawer ────────────────────────────────────────────────────────────────────
-let activeTab: 'docs' | 'memories' | 'trash' | 'snapshots' | 'project' = 'docs';
+let activeTab: 'docs' | 'memories' | 'project' | 'trash' | 'snapshots' = 'docs';
 let activeProjectSubTab = 'plan';
 
 function formatBytes(b: number): string {
@@ -877,18 +878,43 @@ function renderDocsTab() {
   for (const [key, entry] of pdfs) {
     const item = document.createElement('div');
     item.className = 'drawer-item';
-    item.innerHTML = `
+
+    const thumb = document.createElement('div');
+    thumb.className = 'drawer-thumb';
+    thumb.innerHTML = '<span class="drawer-thumb-placeholder">📄</span>';
+
+    item.appendChild(thumb);
+    item.innerHTML += `
       <div class="drawer-item-info">
         <div class="drawer-item-name" title="${entry.name}">${entry.name}</div>
         <div class="drawer-item-meta">${entry.doc.numPages} pages · ${entry.chunks.length} passages</div>
       </div>
       <button class="drawer-item-delete" title="Remove">✕</button>
     `;
+    // Re-attach thumb (innerHTML += replaces it)
+    item.prepend(thumb);
+
     item.querySelector('.drawer-item-delete')!.addEventListener('click', () => {
       removePdf(key);
       refreshDrawer();
     });
     drawerBody.appendChild(item);
+
+    // Render page-1 thumbnail async
+    entry.doc.getPage(1).then(page => {
+      const scale = 0.25;
+      const vp = page.getViewport({ scale });
+      const canvas = document.createElement('canvas');
+      canvas.width  = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      page.render({ canvasContext: ctx, viewport: vp, canvas }).promise.then(() => {
+        thumb.innerHTML = '';
+        thumb.appendChild(canvas);
+      });
+    }).catch(() => { /* thumbnail optional */ });
   }
 }
 
@@ -1093,7 +1119,29 @@ function loadMermaid(): Promise<MermaidApi> {
 async function renderProjectTab() {
   drawerBody.innerHTML = '';
   if (!activeProjectId) {
-    drawerBody.innerHTML = '<p class="drawer-empty">No project selected.<br>Use <strong>set_project</strong> via Claude to activate one.</p>';
+    const wrap = document.createElement('div');
+    wrap.className = 'project-empty-state';
+    wrap.innerHTML = '<p class="drawer-empty">No project selected.<br>Use <strong>set_project</strong> via Claude to activate one.</p>';
+    const demoBtn = document.createElement('button');
+    demoBtn.className = 'demo-btn';
+    demoBtn.textContent = 'Load demo project';
+    demoBtn.addEventListener('click', async () => {
+      demoBtn.disabled = true;
+      demoBtn.textContent = 'Loading…';
+      try {
+        const alreadyLoaded = await isDemoLoaded();
+        if (!alreadyLoaded) await loadDemoProject();
+        activeProjectId = DEMO_PROJECT_ID;
+        try { localStorage.setItem(PROJECT_PREF, DEMO_PROJECT_ID); } catch { /* ok */ }
+        await refreshDrawer();
+      } catch (e) {
+        demoBtn.disabled = false;
+        demoBtn.textContent = 'Load demo project';
+        console.error('Demo load failed:', e);
+      }
+    });
+    wrap.appendChild(demoBtn);
+    drawerBody.appendChild(wrap);
     return;
   }
 
@@ -1403,16 +1451,38 @@ document.querySelectorAll('.drawer-tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
-    activeTab = (tab as HTMLElement).dataset['tab'] as 'docs' | 'memories' | 'trash' | 'snapshots' | 'project';
+    overflowBtn.classList.remove('active');
+    activeTab = (tab as HTMLElement).dataset['tab'] as typeof activeTab;
     refreshDrawer();
   });
 });
 
-exportBtn.addEventListener('click', () =>
-  dbExport().catch(err => { console.error('Export failed:', err); setHint('Export failed.'); }),
-);
+// Overflow ⋯ menu
+overflowBtn.addEventListener('click', e => {
+  e.stopPropagation();
+  const hidden = overflowMenu.hasAttribute('hidden');
+  if (hidden) overflowMenu.removeAttribute('hidden');
+  else overflowMenu.setAttribute('hidden', '');
+});
 
-importTriggerBtn.addEventListener('click', () => importFileInput.click());
+document.addEventListener('click', () => overflowMenu.setAttribute('hidden', ''));
+
+overflowMenu.addEventListener('click', e => {
+  const btn = (e.target as HTMLElement).closest<HTMLElement>('.overflow-item');
+  if (!btn) return;
+  const action = btn.dataset['action'];
+  overflowMenu.setAttribute('hidden', '');
+  if (action === 'trash' || action === 'snapshots') {
+    document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
+    overflowBtn.classList.add('active');
+    activeTab = action;
+    refreshDrawer();
+  } else if (action === 'export') {
+    dbExport().catch(err => { console.error('Export failed:', err); setHint('Export failed.'); });
+  } else if (action === 'import') {
+    importFileInput.click();
+  }
+});
 importFileInput.addEventListener('change', async () => {
   const file = importFileInput.files?.[0];
   if (!file) return;

@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <title>Privacy &amp; Terms — PageHound</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:       #F7F5EF;
+      --surface:  #FFFFFF;
+      --border:   rgba(20,33,61,0.12);
+      --text:     #14213D;
+      --muted:    rgba(20,33,61,0.55);
+      --accent:   #FFD43B;
+      --radius:   10px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg:      #0D1B2A;
+        --surface: #142133;
+        --border:  rgba(255,255,255,0.10);
+        --text:    #E8EDF3;
+        --muted:   rgba(232,237,243,0.50);
+      }
+    }
+
+    html, body {
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+    }
+
+    .page {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 48px 24px 80px;
+    }
+
+    .back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent);
+      text-decoration: none;
+      margin-bottom: 36px;
+    }
+    .back:hover { text-decoration: underline; }
+
+    .wordmark {
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+      color: var(--text);
+      margin-bottom: 4px;
+    }
+    .wordmark span { color: var(--accent); }
+
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 48px;
+    }
+
+    h2 {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 12px;
+      padding-top: 36px;
+      border-top: 1px solid var(--border);
+    }
+    h2:first-of-type { border-top: none; padding-top: 0; }
+
+    h3 {
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 28px 0 8px;
+    }
+
+    p { margin-bottom: 14px; color: var(--text); }
+    p:last-child { margin-bottom: 0; }
+
+    ul, ol {
+      padding-left: 20px;
+      margin-bottom: 14px;
+    }
+    li { margin-bottom: 6px; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 20px;
+      margin: 16px 0;
+    }
+
+    .highlight {
+      background: rgba(255,212,59,0.15);
+      border-left: 3px solid var(--accent);
+      padding: 10px 14px;
+      border-radius: 0 var(--radius) var(--radius) 0;
+      margin: 16px 0;
+      font-size: 14px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin: 12px 0 16px;
+    }
+    th {
+      text-align: left;
+      font-weight: 600;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    a { color: var(--accent); }
+
+    .updated {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 48px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <a class="back" href="/">← Back to PageHound</a>
+
+    <div class="wordmark">Page<span>Hound</span></div>
+    <p class="subtitle">Privacy Policy &amp; Terms of Service</p>
+
+    <!-- ── Privacy Policy ───────────────────────────────────────────── -->
+
+    <h2>Privacy Policy</h2>
+
+    <div class="highlight">
+      <strong>Short version:</strong> PageHound itself collects no personal data. Your PDFs, embeddings, and memories never leave your device. The only outbound network activity is fetching the AI model and runtime from CDNs (once, then cached), and the standard server logs kept by our hosting provider, Cloudflare.
+    </div>
+
+    <h3>Who operates PageHound</h3>
+    <p>PageHound is an open-source project. The hosted version at <code>pagehound.dev</code> is served via Cloudflare Pages. There is no company, no registered entity, and no way to contact us other than the public GitHub repository.</p>
+
+    <h3>What stays on your device</h3>
+    <p>All application data is stored exclusively in your browser's local storage and is never transmitted to any server operated by PageHound:</p>
+    <ul>
+      <li><strong>PDF files</strong> — stored in your browser's Origin Private File System (OPFS) using the <code>idb://pagehound</code> database. Never uploaded anywhere.</li>
+      <li><strong>Text chunks &amp; embeddings</strong> — extracted from your PDFs and stored locally in PGlite (a browser-native build of PostgreSQL running in OPFS). Never transmitted.</li>
+      <li><strong>Memories &amp; project data</strong> — stored in PGlite. Version history, relations, soft-deleted records, and snapshots all stay on your device.</li>
+      <li><strong>Preferences</strong> — three items are stored in <code>localStorage</code>: active project ID (<code>pagehound:project</code>), last snapshot date (<code>pagehound:last-snapshot-date</code>), and MCP bridge connection state (<code>pagehound:bridge-on</code>). None contain personal information.</li>
+    </ul>
+    <p>All browser storage can be cleared at any time via your browser settings. PageHound provides an <strong>Export</strong> function to back up your data as a JSON file before doing so.</p>
+
+    <h3>What leaves your device</h3>
+
+    <p><strong>Hosting (Cloudflare Pages):</strong> PageHound is hosted on Cloudflare Pages. When you load the app, your browser connects to Cloudflare's servers. Cloudflare automatically logs standard server access data including your IP address, browser user agent, URL requested, HTTP status code, and timestamp. This is processed by Cloudflare as a data processor on our behalf, and governed by <a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener">Cloudflare's Privacy Policy</a>. We do not have access to these logs.</p>
+
+    <p><strong>CDN resources:</strong> PageHound fetches a small number of resources from third-party CDNs to load the AI model and runtime. These requests carry no personal data, no document contents, and no memories — only the standard browser headers (IP address, user agent) that accompany any HTTP request.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Resource</th>
+          <th>Provider</th>
+          <th>When fetched</th>
+          <th>Cached after?</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Embedding model (<code>all-MiniLM-L6-v2</code>, ~22 MB)<br><small>ONNX model weights for semantic search</small></td>
+          <td><a href="https://huggingface.co/privacy" target="_blank" rel="noopener">Hugging Face CDN</a></td>
+          <td>First use only</td>
+          <td>Yes — indefinitely in browser cache</td>
+        </tr>
+        <tr>
+          <td>ONNX Runtime WASM files (<code>onnxruntime-web@1.31.1</code>)<br><small>WebAssembly runtime for the model</small></td>
+          <td><a href="https://www.jsdelivr.com/privacy-policy-jsdelivr-net" target="_blank" rel="noopener">jsDelivr CDN</a></td>
+          <td>First use only</td>
+          <td>Yes — via service worker cache</td>
+        </tr>
+        <tr>
+          <td>Mermaid.js (<code>mermaid@11</code>, ~2 MB)<br><small>Decision graph renderer</small></td>
+          <td><a href="https://www.jsdelivr.com/privacy-policy-jsdelivr-net" target="_blank" rel="noopener">jsDelivr CDN</a></td>
+          <td>On demand — only when you open the Decisions graph</td>
+          <td>Yes — browser cache</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p>All other app resources (JavaScript, CSS, PDF.js, fonts) are served directly from Cloudflare Pages and do not involve additional third-party network requests.</p>
+
+    <p>PageHound's <code>Referrer-Policy: strict-origin-when-cross-origin</code> header ensures that when CDN resources are fetched, CDN providers only see the origin (<code>pagehound.dev</code>), never the full page URL or any path that could reveal what you are doing.</p>
+
+    <p>After first load, PageHound works fully offline. The service worker caches ONNX Runtime files and the app shell so subsequent visits require no network requests.</p>
+
+    <h3>AI agent (MCP bridge)</h3>
+    <p>If you use PageHound with an AI agent (Claude Code, Codex, Cursor, etc.) via the local MCP bridge:</p>
+    <ul>
+      <li>The bridge is a local Node.js process that listens only on <code>127.0.0.1</code> (localhost). It is not accessible from the internet.</li>
+      <li>Your agent's queries and your document/memory content travel only between processes on your own machine: browser tab ↔ bridge ↔ agent. PageHound does not transmit this data externally.</li>
+      <li>What your AI agent does with query results — for example, sending them to its own cloud API — is governed by that agent's privacy policy, not ours. If you are concerned about confidential documents, review your agent's data handling before connecting it to PageHound.</li>
+    </ul>
+
+    <h3>Cookies</h3>
+    <p>PageHound does not set any cookies. The <code>localStorage</code> entries described above store only functional state (which project is active, whether the bridge was connected) and are strictly necessary for the app to operate. Under Article 5(3) of the EU ePrivacy Directive, strictly necessary storage does not require consent.</p>
+
+    <h3>Analytics &amp; tracking</h3>
+    <p>PageHound has no analytics, no telemetry, no crash reporting, no advertising, and no tracking pixels. We do not know if or when you have ever opened the app. The only server-side data about your visit is what Cloudflare collects as the hosting provider (see above).</p>
+
+    <h3>Your rights</h3>
+    <p>Because PageHound itself collects and stores no personal data about you, the rights typically exercised against a data controller (access, rectification, erasure, portability) apply to your own browser storage, which you control entirely:</p>
+    <ul>
+      <li><strong>Access / export</strong> — use the <strong>Export</strong> button in the Library drawer to download all your data as JSON.</li>
+      <li><strong>Erasure</strong> — clear the app's storage via your browser's site settings, or use the Trash tab to soft-delete individual memories.</li>
+      <li><strong>Portability</strong> — the Export file is plain JSON and can be re-imported into any PageHound instance.</li>
+    </ul>
+    <p>For data held by Cloudflare or CDN providers as a result of server access logs, please refer to their respective privacy policies and contact them directly.</p>
+
+    <h3>Children's privacy</h3>
+    <p>PageHound has no accounts, no sign-up flow, and collects no personal data from anyone, including children under 13 (COPPA) or under 16 (GDPR). The app is a general-purpose document tool with no content directed at children.</p>
+
+    <h3>International users</h3>
+    <p>PageHound is served globally via Cloudflare's network. If you are located in the EU, UK, or California, the disclosures above are intended to satisfy GDPR, UK GDPR, and CCPA transparency requirements respectively. Since no personal data is collected or processed by PageHound beyond what CDN providers and Cloudflare log as standard infrastructure data, no data transfer mechanisms (SCCs, etc.) are required on our part.</p>
+
+    <h3>Changes to this policy</h3>
+    <p>If this policy changes materially — for example, if a new CDN dependency is added — we will update the "Last updated" date below and commit the change to the public GitHub repository.</p>
+
+    <!-- ── Terms of Service ──────────────────────────────────────────── -->
+
+    <h2>Terms of Service</h2>
+
+    <h3>Acceptance</h3>
+    <p>By using PageHound you agree to these terms. If you do not agree, do not use the app.</p>
+
+    <h3>Use of the service</h3>
+    <p>PageHound is a free, open-source tool. You may use it for any lawful purpose. You may not:</p>
+    <ul>
+      <li>Process documents you do not have the legal right to process.</li>
+      <li>Attempt to circumvent legal restrictions on information access using PageHound.</li>
+      <li>Use PageHound to infringe the intellectual property rights of others.</li>
+      <li>Attempt to reverse-engineer or interfere with the hosted service in a way that disrupts other users.</li>
+    </ul>
+
+    <h3>Your content</h3>
+    <p>You retain full ownership of all documents and memories you store in PageHound. We claim no rights over your content. Because all content is stored locally on your device, we have no access to it.</p>
+
+    <h3>No warranty</h3>
+    <div class="card">
+      <p>PageHound is provided <strong>"as is"</strong> without warranty of any kind, express or implied, including but not limited to warranties of merchantability, fitness for a particular purpose, accuracy of search results, or non-infringement.</p>
+      <p>Your documents and memories are stored in your browser's local storage. <strong>Browser storage is not a substitute for backup.</strong> It can be cleared by the browser, the operating system, the user, or a software update at any time without notice. Use the <strong>Export</strong> function to maintain your own backups.</p>
+    </div>
+
+    <h3>Limitation of liability</h3>
+    <p>To the maximum extent permitted by applicable law, the operators of PageHound are not liable for any loss of data, documents, or memories stored in PageHound, nor for any direct, indirect, incidental, special, exemplary, or consequential damages arising from your use of or inability to use the app, even if advised of the possibility of such damages.</p>
+
+    <h3>Third-party services</h3>
+    <p>PageHound depends on third-party infrastructure (Cloudflare Pages, Hugging Face CDN, jsDelivr). We are not responsible for the availability, accuracy, or privacy practices of those services. Links to their privacy policies are provided in the Privacy Policy above.</p>
+
+    <h3>Open source</h3>
+    <p>PageHound's source code is available on GitHub under its open-source license. You are free to inspect, fork, and self-host it in accordance with that license. The hosted instance at <code>pagehound.dev</code> is provided as a convenience with no guarantees of uptime or continuity.</p>
+
+    <h3>Governing law</h3>
+    <p>These terms are governed by the laws of the jurisdiction in which the project operator resides, without regard to conflict of law provisions. Any disputes will be resolved in the courts of that jurisdiction.</p>
+
+    <h3>Contact</h3>
+    <p>Questions about this policy or these terms? Open an issue on the <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">GitHub repository</a>.</p>
+
+    <p class="updated">Last updated: December 2026</p>
+  </div>
+</body>
+</html>
