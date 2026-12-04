@@ -16,6 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: 'npm'
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: Install bridge dependencies
+        run: cd bridge && npm ci
 
       - name: Run bridge tests
         run: node --test bridge/test/bridge.test.mjs

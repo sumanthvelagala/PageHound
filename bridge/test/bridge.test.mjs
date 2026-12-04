@@ -46,9 +46,9 @@ test('initialize and tools/list', async () => {
   await bridge.ready;
   const init = await rpc(1, 'initialize', { protocolVersion: '2025-06-18' });
   assert.equal(init.result.protocolVersion, '2025-06-18');
-  assert.equal(init.result.serverInfo.name, 'pdf-search-bridge');
+  assert.equal(init.result.serverInfo.name, 'pagehound');
   const list = await rpc(2, 'tools/list');
-  assert.equal(list.result.tools.length, 19);
+  assert.equal(list.result.tools.length, 20);
   assert.deepEqual(list.result.tools.slice(0, 3).map(t => t.name), ['search_documents', 'list_documents', 'read_page']);
   assert.equal((await rpc(3, 'nope')).error.code, -32601);
   bridge.close();
