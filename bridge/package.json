@@ -1,12 +1,18 @@
 {
   "name": "@sumanthvelagala/pdf-search-bridge",
-  "version": "0.1.0",
-  "description": "MCP bridge that lets Claude search PDFs indexed in the PDF Search browser app. Zero dependencies.",
+  "version": "0.2.0",
+  "description": "Local knowledge base MCP bridge for coding agents — PDF search + project memory, fully offline.",
   "type": "module",
   "license": "MIT",
   "bin": { "pdf-search-bridge": "src/cli.mjs" },
   "main": "src/index.mjs",
   "files": ["src"],
   "engines": { "node": ">=20" },
-  "scripts": { "test": "node --test \"test/*.test.mjs\"" }
+  "scripts": { "test": "node --test \"test/*.test.mjs\"" },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.0",
+    "@huggingface/transformers": "^4.3.2",
+    "@orama/orama": "^3.1.18",
+    "pdfjs-dist": "^6.5.438"
+  }
 }

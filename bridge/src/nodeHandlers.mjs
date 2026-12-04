@@ -1,0 +1,328 @@
+/**
+ * Standalone Node handlers for all 18 PageHound MCP tools + ingest_document.
+ * Used when no browser tab is connected (Mode 2 / standalone).
+ *
+ * Factory: createHandlers(dataDir, log?) → async dispatch(tool, args, agent)
+ */
+import { randomUUID }                from 'node:crypto';
+import { resolve as resolvePath }   from 'node:path';
+import { stat, readFile }           from 'node:fs/promises';
+import { join }                     from 'node:path';
+
+import {
+  initDb,
+  dbSaveDocument, dbListDocuments, dbGetPageText, dbLoadAllChunksAndEmbeddings,
+  dbSaveMemory, dbGetMemoriesByProjectAndType, dbUpdateMemory,
+  dbGetMemoryHistory, dbGetMemoryType, dbSoftDeleteMemory, dbLoadAllCurrentMemories,
+  dbRelateMemories, dbGetRelatedMemories, dbGetMemorySummary,
+  dbCreateProject, dbListProjectsWithCounts,
+  dbGetProjectContext, dbCompletePlanItem,
+} from './nodeStore.mjs';
+
+import {
+  extractPdf, chunkWords, buildOramaIndex, oramaSearch, hybridSearch, embedBatch, dot,
+} from './nodeSearch.mjs';
+
+const EMBED_BATCH = 32;
+
+// ── CLAUDE.md builder (matches browser/src/main.ts buildClaudeMdBlock) ────────
+async function buildClaudeMdBlock(db, projectId) {
+  const ctx     = await dbGetProjectContext(db, projectId);
+  const archItem = ctx.items.find(i => i.type === 'architecture');
+  const lines   = [`## PageHound memory · ${projectId}`];
+  if (archItem) lines.push(`Stack: ${archItem.text}`);
+  if (ctx.summary) lines.push(...ctx.summary.split('\n').filter(Boolean));
+  lines.push(
+    '', '### When to drill',
+    '- Starting a task → get_project_context()',
+    '- Before a design choice → get_project_context("decision")',
+    '- Touching architecture → get_project_context("architecture")',
+    '', '### When to write',
+    'ADD    → decision, completed plan, new constraint discovered',
+    'UPDATE → memory is factually wrong (not just outdated phrasing)',
+    'NOOP   → already captured accurately',
+    'BEFORE storing → call search_memory() first to avoid duplicates',
+  );
+  return lines.join('\n') + '\n';
+}
+
+// ── factory ───────────────────────────────────────────────────────────────────
+export async function createHandlers(dataDir, log = () => {}) {
+  const db      = await initDb(dataDir);
+  const docsDir = join(dataDir, 'docs');
+
+  // Load all existing chunks+embeddings into memory for fast search
+  const { chunks: loadedChunks, embeddings: loadedEmbs } = await dbLoadAllChunksAndEmbeddings(db);
+  const chunkMeta = [...loadedChunks];   // { id, docKey, name, text, page }
+  const chunkVecs = [...loadedEmbs];     // parallel number[][] (pre-normalised)
+  let oramaDb     = await buildOramaIndex(chunkMeta.map((c, i) => ({ text: c.text, idx: i })));
+
+  if (chunkMeta.length > 0) log(`Loaded ${chunkMeta.length} indexed chunks from ${dataDir}`);
+
+  // Memory cache: id → { id, text, vector, tags, createdAt, projectId, type }
+  const memories = new Map();
+  for (const m of await dbLoadAllCurrentMemories(db)) memories.set(m.id, m);
+
+  // Active project (single-process; per-connection isolation is a future 3e improvement)
+  let activeProjectId = null;
+
+  // ── dispatch ─────────────────────────────────────────────────────────────────
+  return async function dispatch(tool, args, agent) {
+    switch (tool) {
+
+      // ── document tools ───────────────────────────────────────────────────────
+
+      case 'ingest_document': {
+        const rawPath = String(args.path ?? '').trim();
+        if (!rawPath) throw new Error('`path` must be a non-empty string');
+        const absPath = resolvePath(rawPath);
+
+        let fileStat;
+        try { fileStat = await stat(absPath); } catch {
+          throw new Error(`File not found: ${absPath}`);
+        }
+        if (!fileStat.isFile()) throw new Error(`Not a file: ${absPath}`);
+
+        log(`Ingesting: ${absPath}`);
+        const { words, boundaries, numPages, pageTexts } = await extractPdf(absPath);
+        const chunks = chunkWords(words, boundaries);
+        if (!chunks.length) throw new Error('No extractable text found in PDF — may be image-only.');
+
+        log(`  ${numPages} pages, ${chunks.length} chunks — embedding...`);
+        const embVecs = [];
+        for (let i = 0; i < chunks.length; i += EMBED_BATCH) {
+          embVecs.push(...await embedBatch(chunks.slice(i, i + EMBED_BATCH).map(c => c.text), log));
+        }
+
+        const name         = absPath.split('/').pop();
+        const fileSize     = fileStat.size;
+        const key          = `${name}::${fileSize}`;
+        const pdfBytes     = await readFile(absPath);
+        const chunksWithId = chunks.map(c => ({ id: randomUUID(), text: c.text, page: c.page }));
+
+        await dbSaveDocument(db, docsDir, key, name, numPages, fileSize, chunksWithId, embVecs, pageTexts, pdfBytes);
+
+        // Update in-memory index
+        for (let i = 0; i < chunksWithId.length; i++) {
+          chunkMeta.push({ id: chunksWithId[i].id, docKey: key, name, text: chunksWithId[i].text, page: chunksWithId[i].page });
+          chunkVecs.push(embVecs[i]);
+        }
+        oramaDb = await buildOramaIndex(chunkMeta.map((c, i) => ({ text: c.text, idx: i })));
+        log(`  Done: ${name} — ${numPages} pages, ${chunks.length} passages`);
+        return { name, key, numPages, passages: chunks.length };
+      }
+
+      case 'search_documents': {
+        const query = String(args.query ?? '').trim();
+        const k     = Math.min(20, Math.max(1, Number(args.k ?? 8) | 0));
+        if (!chunkMeta.length) {
+          throw new Error('No PDFs are indexed. Use ingest_document(path) to add a PDF first.');
+        }
+        const [queryVec] = await embedBatch([query], log);
+        const bm25Hits   = await oramaSearch(oramaDb, query, Math.max(50, 3 * k));
+        const topIdxs    = hybridSearch(queryVec, k, bm25Hits, chunkVecs);
+        return topIdxs.map((idx, rank) => ({
+          rank: rank + 1,
+          file: chunkMeta[idx].name,
+          page: chunkMeta[idx].page,
+          text: chunkMeta[idx].text,
+        }));
+      }
+
+      case 'list_documents': {
+        const docs = await dbListDocuments(db);
+        return {
+          indexing:  0,
+          documents: docs.map(d => ({ file: d.name, pages: d.numPages, passages: d.chunkCount })),
+        };
+      }
+
+      case 'read_page': {
+        const file = String(args.file ?? '').trim();
+        const page = Number(args.page);
+        const docs = await dbListDocuments(db);
+        const doc  = docs.find(d => d.name === file);
+        if (!doc) throw new Error(`No indexed PDF named "${file}". Use list_documents for exact names.`);
+        if (!Number.isInteger(page) || page < 1 || page > doc.numPages) {
+          throw new Error(`"${file}" has pages 1-${doc.numPages}.`);
+        }
+        const text = await dbGetPageText(db, doc.key, page);
+        if (!text) throw new Error(`No indexed text for page ${page} (blank or image-only page?).`);
+        return { file, page, note: 'Full page text from standalone index.', text };
+      }
+
+      // ── memory tools ─────────────────────────────────────────────────────────
+
+      case 'store_memory': {
+        const text = String(args.text ?? '').trim();
+        const tags = Array.isArray(args.tags) ? args.tags.map(String) : [];
+        const type = args.type !== undefined ? String(args.type) : 'fact';
+        const [vector]    = await embedBatch([text], log);
+        const id          = randomUUID();
+        const projectId   = activeProjectId ?? undefined;
+        await dbSaveMemory(db, id, text, vector, tags, { agent, projectId, type });
+        memories.set(id, { id, text, vector, tags, createdAt: Date.now(), projectId, type });
+        const existing = await dbGetMemoriesByProjectAndType(db, projectId ?? null, type, id);
+        const response = { id, text, tags, type, projectId: projectId ?? null };
+        if (existing.length > 0) {
+          response.existingOfSameType = existing.map(m => ({
+            id: m.id, text: m.text.slice(0, 120), createdAt: new Date(m.createdAt).toISOString(),
+          }));
+          response.hint =
+            `Found ${existing.length} existing ${type} memor${existing.length === 1 ? 'y' : 'ies'} ` +
+            `in this project. If this supersedes one, call relate_memories("${id}", oldId, "SUPERSEDES") ` +
+            `and optionally delete_memory(oldId).`;
+        }
+        return response;
+      }
+
+      case 'search_memory': {
+        const query = String(args.query ?? '').trim();
+        const k     = Math.min(20, Math.max(1, Number(args.k ?? 5) | 0));
+        const [queryVec] = await embedBatch([query], log);
+        const all = [...memories.values()].filter(m =>
+          !activeProjectId || m.projectId === activeProjectId || !m.projectId,
+        );
+        if (!all.length) return [];
+        const sims    = all.map(m => dot(m.vector, queryVec));
+        const topIdxs = Array.from({ length: all.length }, (_, i) => i)
+          .sort((a, b) => sims[b] - sims[a]).slice(0, k);
+        return topIdxs.map((i, rank) => ({ rank: rank + 1, id: all[i].id, text: all[i].text, tags: all[i].tags }));
+      }
+
+      case 'list_memories': {
+        return [...memories.values()]
+          .filter(m => !activeProjectId || m.projectId === activeProjectId || !m.projectId)
+          .map(m => ({
+            id: m.id, text: m.text.slice(0, 120), tags: m.tags,
+            createdAt: new Date(m.createdAt).toISOString(), projectId: m.projectId ?? null,
+          }));
+      }
+
+      case 'delete_memory': {
+        const id      = String(args.id ?? '').trim();
+        const type    = await dbGetMemoryType(db, id);
+        const LOCKED  = ['lesson', 'architectural_decision'];
+        if (type && LOCKED.includes(type)) {
+          throw new Error(
+            `Cannot delete a "${type}" memory — these are permanent audit records. ` +
+            (type === 'lesson'
+              ? 'Add a new lesson instead.'
+              : 'If this decision was reversed, store the new decision and call relate_memories(new_id, old_id, "SUPERSEDES").'),
+          );
+        }
+        await dbSoftDeleteMemory(db, id, agent);
+        memories.delete(id);
+        return { deleted: id };
+      }
+
+      case 'update_memory': {
+        const oldId = String(args.id   ?? '').trim();
+        const text  = String(args.text ?? '').trim();
+        const tags  = Array.isArray(args.tags) ? args.tags.map(String) : [];
+        const type  = args.type !== undefined ? String(args.type) : undefined;
+        const memType = await dbGetMemoryType(db, oldId);
+        if (memType === 'lesson') {
+          throw new Error('Cannot update a "lesson" memory — lessons are immutable records. Add a new lesson instead.');
+        }
+        const existing = memories.get(oldId);
+        if (!existing) throw new Error(`Memory "${oldId}" not found.`);
+        const [vector]  = await embedBatch([text], log);
+        const newId     = randomUUID();
+        const projectId = existing.projectId ?? activeProjectId ?? undefined;
+        await dbUpdateMemory(db, oldId, newId, text, vector, tags, { agent, projectId, type });
+        memories.delete(oldId);
+        memories.set(newId, { id: newId, text, vector, tags, createdAt: Date.now(), projectId, type: type ?? 'fact' });
+        return { oldId, newId, text, tags, type: type ?? 'fact' };
+      }
+
+      case 'get_memory_history': {
+        const id      = String(args.id ?? '').trim();
+        const history = await dbGetMemoryHistory(db, id);
+        if (!history.length) throw new Error(`Memory "${id}" not found.`);
+        return history.map((v, i) => ({
+          version: history.length - i, id: v.id, text: v.text, tags: v.tags,
+          agent: v.agent ?? 'unknown', isCurrent: v.isCurrent,
+          createdAt: new Date(v.createdAt).toISOString(),
+        }));
+      }
+
+      case 'relate_memories': {
+        const fromId = String(args.from_id       ?? '');
+        const toId   = String(args.to_id         ?? '');
+        const rel    = String(args.relation_type ?? '');
+        await dbRelateMemories(db, fromId, toId, rel, agent);
+        return { from: fromId, to: toId, relation: rel };
+      }
+
+      case 'get_related_memories': {
+        const id      = String(args.id ?? '').trim();
+        const related = await dbGetRelatedMemories(db, id);
+        return related.map(r => ({
+          id: r.id, text: r.text, tags: r.tags, relation: r.relationType,
+          direction: r.direction, agent: r.agent ?? 'unknown',
+          createdAt: new Date(r.createdAt).toISOString(),
+        }));
+      }
+
+      case 'get_memory_summary':
+        return dbGetMemorySummary(db);
+
+      // ── project tools ─────────────────────────────────────────────────────────
+
+      case 'list_projects': {
+        const projects = await dbListProjectsWithCounts(db);
+        return projects.map(p => ({ id: p.id, name: p.name, memoryCount: p.memoryCount, active: p.id === activeProjectId }));
+      }
+
+      case 'set_project': {
+        const id   = String(args.id ?? '').trim();
+        const name = args.name !== undefined ? String(args.name).trim() : undefined;
+        if (!id) { activeProjectId = null; return { active: null }; }
+        if (name) await dbCreateProject(db, id, name);
+        activeProjectId = id;
+        const claudeMdBlock = await buildClaudeMdBlock(db, id);
+        return { active: id, claudeMdBlock };
+      }
+
+      case 'get_project_context': {
+        const projectId = String(args.project_id ?? '').trim();
+        const type      = args.type !== undefined ? String(args.type) : undefined;
+        return dbGetProjectContext(db, projectId, type);
+      }
+
+      case 'update_current_work': {
+        const projectId = String(args.project_id ?? '').trim();
+        const text      = String(args.text       ?? '').trim();
+        const [vector]  = await embedBatch([text], log);
+        const id        = randomUUID();
+        for (const [k, m] of memories) {
+          if (m.projectId === projectId && m.type === 'current') memories.delete(k);
+        }
+        await dbSaveMemory(db, id, text, vector, [], { agent, projectId, type: 'current' });
+        memories.set(id, { id, text, vector, tags: [], createdAt: Date.now(), projectId, type: 'current' });
+        const claudeMdBlock = await buildClaudeMdBlock(db, projectId);
+        return { id, projectId, text, claudeMdBlock };
+      }
+
+      case 'add_plan_item': {
+        const projectId = String(args.project_id ?? '').trim();
+        const text      = String(args.text       ?? '').trim();
+        const [vector]  = await embedBatch([text], log);
+        const id        = randomUUID();
+        await dbSaveMemory(db, id, text, vector, [], { agent, projectId, type: 'plan' });
+        memories.set(id, { id, text, vector, tags: [], createdAt: Date.now(), projectId, type: 'plan' });
+        return { id, projectId, text };
+      }
+
+      case 'complete_plan_item': {
+        const id = String(args.id ?? '').trim();
+        await dbCompletePlanItem(db, id);
+        return { id, completed: true };
+      }
+
+      default:
+        throw new Error(`Unknown tool: ${tool}`);
+    }
+  };
+}

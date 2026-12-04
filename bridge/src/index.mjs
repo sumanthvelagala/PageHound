@@ -1,10 +1,12 @@
 /**
  * pdf-search-bridge
  *
- *   Claude ──MCP (JSON-RPC over stdio)──▶ this process ──JSON over WebSocket──▶ browser tab
+ *   Claude ──MCP (JSON-RPC over stdio)──▶ this process
+ *                                              ├──JSON over WebSocket──▶ browser tab  (Mode 2: tab connected)
+ *                                              └──local Node handlers──▶ ~/.pagehound/ (Mode 2: standalone)
  *
- * The browser tab holds the PDFs, the embeddings and the search code. This process only
- * relays tool calls to it. Nothing is stored here and no document text is logged.
+ * Mode detection is automatic: if a browser tab connects, it is used as the compute layer.
+ * If no tab is connected, tool calls are handled locally using PGlite + Transformers.js.
  *
  * Tab protocol (JSON text frames):
  *   tab → bridge   {"type":"hello","app":"pdf-search","version":"..."}
@@ -345,6 +347,20 @@ export const TOOLS = [
       required: ['id'],
     },
   },
+  {
+    name: 'ingest_document',
+    description:
+      'Index a PDF from the local filesystem into the standalone knowledge base (~/.pagehound/). ' +
+      'No browser tab required. After ingestion the PDF is searchable via search_documents. ' +
+      'Accepts an absolute or relative path. Use this when running in standalone mode.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Absolute or relative path to the PDF file.' },
+      },
+      required: ['path'],
+    },
+  },
 ];
 
 function validateArgs(tool, args) {
@@ -392,6 +408,8 @@ function validateArgs(tool, args) {
     if (typeof a.text !== 'string' || !a.text.trim()) return '`text` must be a non-empty string';
   } else if (tool === 'complete_plan_item') {
     if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
+  } else if (tool === 'ingest_document') {
+    if (typeof a.path !== 'string' || !a.path.trim()) return '`path` must be a non-empty string';
   }
   return null;
 }
@@ -432,6 +450,9 @@ export function createBridge({
   input = process.stdin,
   output = process.stdout,
   log = (...a) => console.error('[pdf-search-bridge]', ...a),
+  /** Optional standalone handler: async (tool, args, agent) => result.
+   *  Used when no browser tab is connected. If null, missing-tab returns an error. */
+  localHandlers = null,
 } = {}) {
   let tab = null;            // active Connection
   let tabInfo = null;        // from "hello"
@@ -501,6 +522,7 @@ export function createBridge({
         'Close other Claude windows that started a bridge, or use a different --port.'));
     }
     if (!tab) {
+      if (localHandlers) return localHandlers(tool, args, agentName);
       return Promise.reject(new Error(
         'No browser tab is connected. Ask the user to open the PDF Search app in their browser ' +
         'and keep that tab open (it shows "Claude connected" when ready).'));

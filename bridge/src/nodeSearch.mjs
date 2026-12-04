@@ -1,0 +1,137 @@
+/**
+ * Node.js PDF extraction, chunking, embedding, and hybrid RRF search.
+ * Uses the same stack as browser/eval.ts (proven in eval).
+ *
+ * PDF:       pdfjs-dist legacy (Node build)
+ * Embedding: @huggingface/transformers (all-MiniLM-L6-v2 q8)
+ * BM25:      @orama/orama
+ * Fusion:    RRF 2:1 dense:BM25
+ */
+import { create, insertMultiple, search } from '@orama/orama';
+
+const CHUNK_TOKENS  = 128;
+const CHUNK_OVERLAP = 32;
+const RRF_K         = 60;
+
+// ── PDF extraction ─────────────────────────────────────────────────────────────
+export async function extractPdf(pdfPath) {
+  const { readFile }    = await import('node:fs/promises');
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+
+  const buf = await readFile(pdfPath);
+  const doc = await getDocument({ data: new Uint8Array(buf), verbosity: 0 }).promise;
+
+  const words      = [];
+  const boundaries = [];        // [startWordIdx, pageNum]
+  const pageTexts  = new Map(); // pageNum → raw text
+
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page    = await doc.getPage(p);
+    const content = await page.getTextContent();
+    const text    = content.items.map(i => i.str).join(' ');
+    pageTexts.set(p, text);
+    const ws = text.trim().split(/\s+/).filter(Boolean);
+    if (ws.length > 0) {
+      boundaries.push([words.length, p]);
+      words.push(...ws);
+    }
+  }
+
+  return { words, boundaries, numPages: doc.numPages, pageTexts };
+}
+
+// ── chunker (port of browser/src/chunker.ts) ───────────────────────────────────
+export function chunkWords(words, boundaries) {
+  if (!words.length) return [];
+  const step   = CHUNK_TOKENS - CHUNK_OVERLAP;
+  const starts = boundaries.map(([s]) => s);
+  const pages  = boundaries.map(([, p]) => p);
+  const chunks = [];
+
+  for (let start = 0; start < words.length; start += step) {
+    const slice = words.slice(start, start + CHUNK_TOKENS);
+    if (!slice.length) break;
+
+    let lo = 0, hi = starts.length - 1, pageIdx = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] <= start) { pageIdx = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    chunks.push({ text: slice.join(' '), page: pages[pageIdx] ?? 1 });
+  }
+  return chunks;
+}
+
+// ── Orama BM25 ────────────────────────────────────────────────────────────────
+export async function buildOramaIndex(entries) {
+  const db = await create({ schema: { text: 'string', idx: 'number' } });
+  if (entries.length) await insertMultiple(db, entries);
+  return db;
+}
+
+export async function oramaSearch(db, query, limit) {
+  const res = await search(db, { term: query, properties: ['text'], limit, threshold: 1 });
+  return res.hits.map(h => ({ idx: h.document.idx, score: h.score }));
+}
+
+// ── vector math ───────────────────────────────────────────────────────────────
+export function dot(a, b) {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return s;
+}
+
+// ── hybrid RRF search ─────────────────────────────────────────────────────────
+/** Returns top-k chunk indices fused from dense + BM25 rankings. */
+export function hybridSearch(queryVec, k, bm25Hits, chunkVecs) {
+  // Dense ranking across all chunks
+  const scores     = chunkVecs.map(v => dot(queryVec, v));
+  const denseOrder = Array.from({ length: chunkVecs.length }, (_, i) => i)
+    .sort((a, b) => scores[b] - scores[a]);
+  const denseRank  = new Map(denseOrder.map((idx, rank) => [idx, rank]));
+
+  // BM25 ranking from Orama (only the returned hits)
+  const bm25Rank = new Map(bm25Hits.map((h, rank) => [h.idx, rank]));
+
+  // RRF fusion: 2× weight on dense
+  const fused = new Map();
+  for (const [idx, rank] of denseRank) {
+    fused.set(idx, (fused.get(idx) ?? 0) + 2.0 / (RRF_K + rank + 1));
+  }
+  for (const [idx, rank] of bm25Rank) {
+    fused.set(idx, (fused.get(idx) ?? 0) + 1.0 / (RRF_K + rank + 1));
+  }
+
+  return [...fused.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, k)
+    .map(([idx]) => idx);
+}
+
+// ── embedder (lazy, cached) ───────────────────────────────────────────────────
+let _embedder = null;
+
+export async function getEmbedder(log = () => {}) {
+  if (_embedder) return _embedder;
+  log('Loading embedding model (first run — may take a moment)...');
+  const { pipeline } = await import('@huggingface/transformers');
+  _embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
+    dtype: 'q8',
+    progress_callback: info => {
+      if (info.status === 'downloading') log(`  model: ${info.file} ${info.progress?.toFixed(0) ?? ''}%`);
+    },
+  });
+  log('Embedding model ready.');
+  return _embedder;
+}
+
+export async function embedBatch(texts, log) {
+  const p   = await getEmbedder(log);
+  const out = await p(texts, { pooling: 'mean', normalize: true });
+  const [batchSize, dim] = out.dims;
+  const result = [];
+  for (let i = 0; i < batchSize; i++) {
+    result.push(Array.from(out.data.slice(i * dim, (i + 1) * dim)));
+  }
+  return result;
+}
