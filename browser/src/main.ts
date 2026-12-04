@@ -2,7 +2,7 @@ import './style.css';
 import { loadPDF, renderPage, highlightChunk } from './pdfRenderer';
 import type { PDFDocumentProxy } from './pdfRenderer';
 import { chunkWords, CHUNK_OVERLAP, type Chunk } from './chunker';
-import { createMcpBridge, loadPref, type BridgeStatus, type ActivityEvent } from './mcpBridge';
+import { createMcpBridge, type BridgeStatus, type ActivityEvent } from './mcpBridge';
 import {
   dbSaveDocument, dbDeleteDocument, dbLoadAllDocuments,
   dbSaveMemory, dbSoftDeleteMemory, dbUpdateMemory, dbLoadAllMemories,
@@ -626,9 +626,9 @@ const CHIP_LABEL: Record<BridgeStatus, string> = {
 };
 
 const CHIP_TOOLTIP: Record<BridgeStatus, string> = {
-  off:        'Connect this tab to Claude Code / Codex via MCP bridge — click for setup instructions',
-  connecting: 'Waiting for bridge — is `node bridge/src/cli.mjs` running?',
-  connected:  'Bridge connected — your agent can search your PDFs and access memory',
+  off:        'No bridge detected — run `npx pagehound` then click to retry',
+  connecting: 'Connecting to bridge…',
+  connected:  'Bridge connected — AI agents (Claude, Codex, etc.) can search your PDFs via MCP. Click to disconnect.',
 };
 
 async function buildClaudeMdBlock(projectId: string): Promise<string> {
@@ -904,13 +904,14 @@ const mcp = createMcpBridge(
 );
 claudeChip.addEventListener('click', () => (mcp.enabled ? mcp.disable() : mcp.enable()));
 claudeChip.title = CHIP_TOOLTIP.off;
-if (loadPref()) mcp.enable();
 
 // ── drawer ────────────────────────────────────────────────────────────────────
 let activeTab: 'docs' | 'memories' | 'project' | 'trash' | 'snapshots' | 'activity' = 'docs';
 
 const activityTab   = document.getElementById('activity-tab')!;
 const activityBadge = document.getElementById('activity-badge')!;
+
+mcp.enable(); // auto-probe on load — connects silently if bridge running
 
 const activityLog: ActivityEvent[] = [];
 let activityUnread = 0;
@@ -1083,7 +1084,7 @@ async function renderMemoriesTab() {
     const empty = document.createElement('p');
     empty.className = 'drawer-empty';
     empty.textContent = memories.size === 0
-      ? 'No memories stored yet.\nAsk Claude to remember something.'
+      ? 'No memories stored yet.\nAsk your AI agent (Claude, Codex…) to remember something.'
       : 'No memories in this project.';
     drawerBody.appendChild(empty);
     return;
@@ -1248,7 +1249,7 @@ async function renderProjectTab() {
   if (!activeProjectId) {
     const wrap = document.createElement('div');
     wrap.className = 'project-empty-state';
-    wrap.innerHTML = '<p class="drawer-empty">No project selected.<br>Use <strong>set_project</strong> via Claude to activate one.</p>';
+    wrap.innerHTML = '<p class="drawer-empty">No project selected.<br>Use <strong>set_project</strong> via your AI agent to activate one.</p>';
     const demoBtn = document.createElement('button');
     demoBtn.className = 'demo-btn';
     demoBtn.textContent = 'Load demo project';

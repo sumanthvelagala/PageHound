@@ -3,7 +3,8 @@
  * search_documents / list_documents / read_page over MCP. Everything stays on this machine:
  * the tab opens a WebSocket to 127.0.0.1 and answers tool calls with its in-memory index.
  *
- * Opt-in: nothing connects until the user clicks the header chip.
+ * Auto-connect: probes on load. Connects silently if bridge is running, stays off if not.
+ * Retries only after a successful connection drops (bridge restarted mid-session).
  */
 export interface ActivityEvent {
   type: 'activity';
@@ -51,6 +52,7 @@ function savePref(on: boolean) {
 export function createMcpBridge(handlers: BridgeHandlers, onStatus: (s: BridgeStatus) => void, url = DEFAULT_URL) {
   let ws: WebSocket | null = null;
   let wanted = false;
+  let hasConnected = false;   // true once a connection succeeds
   let retryMs = 1000;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -160,6 +162,7 @@ export function createMcpBridge(handlers: BridgeHandlers, onStatus: (s: BridgeSt
     ws = socket;
 
     socket.onopen = () => {
+      hasConnected = true;
       retryMs = 1000;
       socket.send(JSON.stringify({ type: 'hello', app: 'pagehound', version: APP_VERSION }));
       onStatus('connected');
@@ -190,6 +193,13 @@ export function createMcpBridge(handlers: BridgeHandlers, onStatus: (s: BridgeSt
         onStatus('off');
         return;
       }
+      if (!hasConnected) {
+        // First probe failed — bridge not running. Drop silently, don't retry.
+        wanted = false;
+        onStatus('off');
+        return;
+      }
+      // Had a live connection — bridge may have restarted. Retry with backoff.
       onStatus('connecting');
       retryTimer = setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, 10_000);

@@ -73,8 +73,6 @@ export const DEFAULT_ORIGINS = [
   'https://pagehound.dev',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
-  'http://localhost:5174',
-  'http://127.0.0.1:5174',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
 ];
@@ -517,8 +515,17 @@ export function createBridge({
     res.writeHead(404).end();
   });
   const allowed = new Set(origins);
+  function isAllowedOrigin(origin) {
+    if (origin === undefined) return false;
+    if (allowed.has(origin)) return true;
+    // Allow any localhost / 127.0.0.1 port — bridge only listens on loopback
+    try {
+      const { protocol, hostname } = new URL(origin);
+      return protocol === 'http:' && (hostname === 'localhost' || hostname === '127.0.0.1');
+    } catch { return false; }
+  }
   attachWebSocketServer(server, {
-    verifyOrigin: origin => origin !== undefined && allowed.has(origin),
+    verifyOrigin: isAllowedOrigin,
     onConnection: ws => {
       if (tab) tab.close(4000, 'replaced by a newer tab');
       tab = ws;
