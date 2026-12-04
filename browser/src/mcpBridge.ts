@@ -38,7 +38,7 @@ export interface BridgeHandlers {
 export type BridgeStatus = 'off' | 'connecting' | 'connected';
 
 const DEFAULT_URL = 'ws://127.0.0.1:9334';
-const PREF_KEY = 'pagehound:claude-bridge';
+const PREF_KEY = 'pagehound:bridge';
 const APP_VERSION = '0.1.0';
 
 export function loadPref(): boolean {

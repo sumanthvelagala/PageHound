@@ -171,7 +171,7 @@
       <li><strong>PDF files</strong> — stored in your browser's Origin Private File System (OPFS) using the <code>idb://pagehound</code> database. Never uploaded anywhere.</li>
       <li><strong>Text chunks &amp; embeddings</strong> — extracted from your PDFs and stored locally in PGlite (a browser-native build of PostgreSQL running in OPFS). Never transmitted.</li>
       <li><strong>Memories &amp; project data</strong> — stored in PGlite. Version history, relations, soft-deleted records, and snapshots all stay on your device.</li>
-      <li><strong>Preferences</strong> — three items are stored in <code>localStorage</code>: active project ID (<code>pagehound:project</code>), last snapshot date (<code>pagehound:last-snapshot-date</code>), and MCP bridge connection state (<code>pagehound:bridge-on</code>). None contain personal information.</li>
+      <li><strong>Preferences</strong> — three items are stored in <code>localStorage</code>: active project ID (<code>pagehound:project</code>), last snapshot date (<code>pagehound:last-snapshot-date</code>), and MCP bridge connection state (<code>pagehound:bridge</code>). None contain personal information.</li>
     </ul>
     <p>All browser storage can be cleared at any time via your browser settings. PageHound provides an <strong>Export</strong> function to back up your data as a JSON file before doing so.</p>
 
@@ -219,10 +219,11 @@
     <p>After first load, PageHound works fully offline. The service worker caches ONNX Runtime files and the app shell so subsequent visits require no network requests.</p>
 
     <h3>AI agent (MCP bridge)</h3>
-    <p>If you use PageHound with an AI agent (Claude Code, Codex, Cursor, etc.) via the local MCP bridge:</p>
+    <p>If you use PageHound with an AI agent (Claude Code, Codex, Cursor, Windsurf, or any MCP-compatible client) via the <code>pagehound</code> npm package:</p>
     <ul>
       <li>The bridge is a local Node.js process that listens only on <code>127.0.0.1</code> (localhost). It is not accessible from the internet.</li>
-      <li>Your agent's queries and your document/memory content travel only between processes on your own machine: browser tab ↔ bridge ↔ agent. PageHound does not transmit this data externally.</li>
+      <li>When running in standalone mode (no browser tab), all data — PDFs, chunks, embeddings, and memories — is stored exclusively in <code>~/.pagehound/</code> on your local machine. Nothing is transmitted externally.</li>
+      <li>Your agent's queries and document/memory content travel only between processes on your own machine: agent ↔ bridge ↔ local storage. PageHound does not transmit this data externally.</li>
       <li>What your AI agent does with query results — for example, sending them to its own cloud API — is governed by that agent's privacy policy, not ours. If you are concerned about confidential documents, review your agent's data handling before connecting it to PageHound.</li>
     </ul>
 
@@ -288,7 +289,7 @@
     <p>These terms are governed by the laws of the jurisdiction in which the project operator resides, without regard to conflict of law provisions. Any disputes will be resolved in the courts of that jurisdiction.</p>
 
     <h3>Contact</h3>
-    <p>Questions about this policy or these terms? Open an issue on the <a href="https://github.com/anthropics/claude-code" target="_blank" rel="noopener">GitHub repository</a>.</p>
+    <p>Questions about this policy or these terms? Open an issue on the <a href="https://github.com/sumanthvelagala/RAG-browser" target="_blank" rel="noopener">GitHub repository</a>.</p>
 
     <p class="updated">Last updated: December 2026</p>
   </div>
