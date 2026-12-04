@@ -146,12 +146,16 @@ With the CLAUDE.md memory hint, Codex calls memory tools on 100% of tasks and an
 
 Open https://pagehound.dev/app. Drop PDFs, search, manage memories — everything in the browser. No bridge needed.
 
+> **Note:** PDFs dropped in the browser are stored in your browser's local storage (OPFS). They are searchable by agents only while the browser tab is open. For agents to access docs across sessions without a tab, use `ingest_document` instead (see below).
+
 ```bash
 # Or run locally:
 cd browser && npm install && npm run dev   # http://localhost:5173
 ```
 
 ### Bridge (for agents)
+
+The recommended workflow for agent access — docs and memories persist in `~/.pagehound/` and are available across every session with no browser tab required.
 
 ```bash
 # Claude Code
@@ -162,6 +166,12 @@ claude mcp add pagehound -- npx pagehound
 #     pagehound:
 #       command: npx
 #       args: ["pagehound"]
+```
+
+Then from your agent:
+```
+ingest_document("/path/to/stripe-api.pdf")   ← indexes into ~/.pagehound/
+search_documents("webhook verification")     ← works across all future sessions
 ```
 
 **Data dir:** `~/.pagehound/` by default. Override with `PDF_SEARCH_DATA_DIR=/your/path`.
