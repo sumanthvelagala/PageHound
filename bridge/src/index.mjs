@@ -16,7 +16,7 @@
 import http from 'node:http';
 import readline from 'node:readline';
 import { createReadStream, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { extname, join, resolve as resolvePath } from 'node:path';
 import { attachWebSocketServer } from './ws.mjs';
 
 const MIME = {
@@ -39,7 +39,12 @@ const SECURITY_HEADERS = {
 function serveStatic(req, res, serveDir) {
   let pathname = new URL(req.url, 'http://x').pathname;
   if (pathname.endsWith('/')) pathname += 'index.html';
-  const filePath = join(serveDir, pathname);
+  const filePath = resolvePath(join(serveDir, pathname));
+  const root     = resolvePath(serveDir);
+  if (filePath !== root && !filePath.startsWith(root + '/')) {
+    res.writeHead(403).end('Forbidden');
+    return;
+  }
   try {
     statSync(filePath);
     res.writeHead(200, { 'Content-Type': MIME[extname(filePath)] ?? 'application/octet-stream', ...SECURITY_HEADERS });
@@ -361,6 +366,20 @@ export const TOOLS = [
       required: ['path'],
     },
   },
+  {
+    name: 'remove_document',
+    description:
+      'Remove an indexed PDF and all its chunks from the standalone knowledge base. ' +
+      'Use list_documents to find the exact file name. ' +
+      'This frees index capacity — the index holds up to 50,000 chunks (~30-40 average PDFs).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'File name exactly as returned by list_documents.' },
+      },
+      required: ['name'],
+    },
+  },
 ];
 
 function validateArgs(tool, args) {
@@ -410,6 +429,8 @@ function validateArgs(tool, args) {
     if (typeof a.id !== 'string' || !a.id.trim()) return '`id` must be a non-empty string';
   } else if (tool === 'ingest_document') {
     if (typeof a.path !== 'string' || !a.path.trim()) return '`path` must be a non-empty string';
+  } else if (tool === 'remove_document') {
+    if (typeof a.name !== 'string' || !a.name.trim()) return '`name` must be a non-empty string';
   }
   return null;
 }
@@ -461,6 +482,7 @@ function summarise(tool, args) {
     case 'add_plan_item':        return `"${String(a.text ?? '').slice(0, 60)}"`;
     case 'complete_plan_item':   return `id ${a.id}`;
     case 'ingest_document':      return String(a.path ?? '').split('/').pop() ?? String(a.path ?? '');
+    case 'remove_document':      return String(a.name ?? '');
     default:                     return '';
   }
 }

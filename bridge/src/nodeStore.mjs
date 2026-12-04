@@ -9,7 +9,7 @@
  */
 import { PGlite }                   from '@electric-sql/pglite';
 import { mkdirSync }                from 'node:fs';
-import { writeFile, rm }            from 'node:fs/promises';
+import { copyFile, rm, unlink }     from 'node:fs/promises';
 import { join }                     from 'node:path';
 
 // ── vector encoding ───────────────────────────────────────────────────────────
@@ -96,8 +96,9 @@ export async function initDb(dataDir) {
 }
 
 // ── documents ─────────────────────────────────────────────────────────────────
-export async function dbSaveDocument(db, docsDir, key, name, numPages, fileSize, chunks, embeddings, pageTexts, pdfBytes) {
-  await writeFile(join(docsDir, `${encodeURIComponent(key)}.pdf`), Buffer.from(pdfBytes));
+export async function dbSaveDocument(db, docsDir, key, name, numPages, fileSize, chunks, embeddings, pageTexts, srcPath) {
+  // Copy from source path — no PDF binary ever loaded into the Node.js heap.
+  await copyFile(srcPath, join(docsDir, `${encodeURIComponent(key)}.pdf`));
 
   await db.transaction(async tx => {
     await tx.query(
@@ -123,6 +124,21 @@ export async function dbSaveDocument(db, docsDir, key, name, numPages, fileSize,
       );
     }
   });
+}
+
+export async function dbDeleteDocument(db, docsDir, key) {
+  await db.transaction(async tx => {
+    const { rows: chunkRows } = await tx.query(`SELECT id FROM chunks WHERE doc_key = $1`, [key]);
+    const ids = chunkRows.map(r => r.id);
+    if (ids.length) {
+      const ph = ids.map((_, i) => `$${i + 1}`).join(', ');
+      await tx.query(`DELETE FROM embeddings WHERE chunk_id IN (${ph})`, ids);
+    }
+    await tx.query(`DELETE FROM chunks WHERE doc_key = $1`, [key]);
+    await tx.query(`DELETE FROM pages  WHERE doc_key = $1`, [key]);
+    await tx.query(`DELETE FROM documents WHERE key  = $1`, [key]);
+  });
+  try { await unlink(join(docsDir, `${encodeURIComponent(key)}.pdf`)); } catch { /* already gone */ }
 }
 
 export async function dbListDocuments(db) {

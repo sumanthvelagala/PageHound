@@ -7,8 +7,8 @@ export interface Chunk {
   page: number;
 }
 
-export const CHUNK_TOKENS = 128;
-export const CHUNK_OVERLAP = 32;
+export const CHUNK_TOKENS = 192;
+export const CHUNK_OVERLAP = 48;
 
 export function chunkWords(
   words: string[],

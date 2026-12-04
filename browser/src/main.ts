@@ -339,7 +339,7 @@ async function retrieve(query: string, k: number): Promise<StoredChunk[]> {
   // BM25 via Orama (rebuilt each search — fast for 100s of docs)
   const db = await create({ schema: { text: 'string', idx: 'number' } });
   await insertMultiple(db, allChunks.map((c, i) => ({ text: c.text, idx: i })));
-  const bm25Res = await search(db, { term: query, properties: ['text'], limit: Math.max(50, 3 * k), threshold: 1 });
+  const bm25Res = await search(db, { term: query, properties: ['text'], limit: Math.max(200, 3 * k), threshold: 1 });
   const bm25Rank = new Map<number, number>();
   bm25Res.hits.forEach((h, rank) => bm25Rank.set((h.document as { idx: number }).idx, rank));
 

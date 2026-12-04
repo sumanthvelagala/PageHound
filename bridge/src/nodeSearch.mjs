@@ -9,17 +9,16 @@
  */
 import { create, insertMultiple, search } from '@orama/orama';
 
-const CHUNK_TOKENS  = 128;
-const CHUNK_OVERLAP = 32;
+const CHUNK_TOKENS  = 192;
+const CHUNK_OVERLAP = 48;
 const RRF_K         = 60;
 
 // ── PDF extraction ─────────────────────────────────────────────────────────────
 export async function extractPdf(pdfPath) {
-  const { readFile }    = await import('node:fs/promises');
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
 
-  const buf = await readFile(pdfPath);
-  const doc = await getDocument({ data: new Uint8Array(buf), verbosity: 0 }).promise;
+  // Use url so pdfjs reads from disk — avoids loading the binary into the Node.js heap.
+  const doc = await getDocument({ url: `file://${pdfPath}`, verbosity: 0 }).promise;
 
   const words      = [];
   const boundaries = [];        // [startWordIdx, pageNum]
@@ -28,7 +27,7 @@ export async function extractPdf(pdfPath) {
   for (let p = 1; p <= doc.numPages; p++) {
     const page    = await doc.getPage(p);
     const content = await page.getTextContent();
-    const text    = content.items.map(i => i.str).join(' ');
+    const text    = content.items.map(i => i.str).join(' ').replace(/\x00/g, '');
     pageTexts.set(p, text);
     const ws = text.trim().split(/\s+/).filter(Boolean);
     if (ws.length > 0) {
@@ -41,15 +40,15 @@ export async function extractPdf(pdfPath) {
 }
 
 // ── chunker (port of browser/src/chunker.ts) ───────────────────────────────────
-export function chunkWords(words, boundaries) {
+export function chunkWords(words, boundaries, tokenLimit = CHUNK_TOKENS, overlap = CHUNK_OVERLAP) {
   if (!words.length) return [];
-  const step   = CHUNK_TOKENS - CHUNK_OVERLAP;
+  const step   = tokenLimit - overlap;
   const starts = boundaries.map(([s]) => s);
   const pages  = boundaries.map(([, p]) => p);
   const chunks = [];
 
   for (let start = 0; start < words.length; start += step) {
-    const slice = words.slice(start, start + CHUNK_TOKENS);
+    const slice = words.slice(start, start + tokenLimit);
     if (!slice.length) break;
 
     let lo = 0, hi = starts.length - 1, pageIdx = 0;

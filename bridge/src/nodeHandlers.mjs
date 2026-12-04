@@ -6,12 +6,12 @@
  */
 import { randomUUID }                from 'node:crypto';
 import { resolve as resolvePath }   from 'node:path';
-import { stat, readFile }           from 'node:fs/promises';
+import { stat }                     from 'node:fs/promises';
 import { join }                     from 'node:path';
 
 import {
   initDb,
-  dbSaveDocument, dbListDocuments, dbGetPageText, dbLoadAllChunksAndEmbeddings,
+  dbSaveDocument, dbDeleteDocument, dbListDocuments, dbGetPageText, dbLoadAllChunksAndEmbeddings,
   dbSaveMemory, dbGetMemoriesByProjectAndType, dbUpdateMemory,
   dbGetMemoryHistory, dbGetMemoryType, dbSoftDeleteMemory, dbLoadAllCurrentMemories,
   dbRelateMemories, dbGetRelatedMemories, dbGetMemorySummary,
@@ -23,7 +23,9 @@ import {
   extractPdf, chunkWords, buildOramaIndex, oramaSearch, hybridSearch, embedBatch, dot,
 } from './nodeSearch.mjs';
 
-const EMBED_BATCH = 32;
+const EMBED_BATCH   = 32;
+// Configurable via env for testing: PAGEHOUND_MAX_CHUNKS=500 npx tsx evictionTest.ts
+const MAX_CHUNKS    = Number(process.env.PAGEHOUND_MAX_CHUNKS) || 50_000;
 
 // ── CLAUDE.md builder (matches browser/src/main.ts buildClaudeMdBlock) ────────
 async function buildClaudeMdBlock(db, projectId) {
@@ -76,17 +78,56 @@ export async function createHandlers(dataDir, log = () => {}) {
         const rawPath = String(args.path ?? '').trim();
         if (!rawPath) throw new Error('`path` must be a non-empty string');
         const absPath = resolvePath(rawPath);
+        if (!absPath.toLowerCase().endsWith('.pdf')) throw new Error('Only PDF files are supported');
 
         let fileStat;
         try { fileStat = await stat(absPath); } catch {
           throw new Error(`File not found: ${absPath}`);
         }
         if (!fileStat.isFile()) throw new Error(`Not a file: ${absPath}`);
+        const MAX_PDF_BYTES = 100 * 1024 * 1024; // 100 MB
+        if (fileStat.size > MAX_PDF_BYTES) throw new Error(`PDF too large (${(fileStat.size / 1048576).toFixed(1)} MB > 100 MB limit).`);
 
         log(`Ingesting: ${absPath}`);
         const { words, boundaries, numPages, pageTexts } = await extractPdf(absPath);
         const chunks = chunkWords(words, boundaries);
         if (!chunks.length) throw new Error('No extractable text found in PDF — may be image-only.');
+
+        // Check if this PDF alone would exceed the limit (nothing to evict would help)
+        if (chunks.length > MAX_CHUNKS) {
+          throw new Error(`PDF produces ${chunks.length.toLocaleString()} chunks which exceeds the ${MAX_CHUNKS.toLocaleString()} chunk limit on its own.`);
+        }
+
+        // Auto-evict oldest documents if needed to make room, oldest first
+        const evicted = [];
+        if (chunkMeta.length + chunks.length > MAX_CHUNKS) {
+          const allDocs    = await dbListDocuments(db); // ordered by created_at ASC
+          const toEvict    = [];
+          let   willFree   = 0;
+          const need       = (chunkMeta.length + chunks.length) - MAX_CHUNKS;
+          for (const doc of allDocs) {
+            toEvict.push(doc);
+            willFree += doc.chunkCount;
+            if (willFree >= need) break;
+          }
+
+          // DB deletes
+          for (const doc of toEvict) {
+            await dbDeleteDocument(db, docsDir, doc.key);
+            log(`Auto-evicted: ${doc.name} (index full — oldest document removed)`);
+          }
+
+          // Single in-memory cleanup pass + one Orama rebuild
+          const evictedNames = new Set(toEvict.map(d => d.name));
+          for (let i = chunkMeta.length - 1; i >= 0; i--) {
+            if (evictedNames.has(chunkMeta[i].name)) { chunkMeta.splice(i, 1); chunkVecs.splice(i, 1); }
+          }
+          oramaDb = await buildOramaIndex(chunkMeta.map((c, i) => ({ text: c.text, idx: i })));
+
+          for (const doc of toEvict) {
+            evicted.push({ name: doc.name, chunksFreed: doc.chunkCount });
+          }
+        }
 
         log(`  ${numPages} pages, ${chunks.length} chunks — embedding...`);
         const embVecs = [];
@@ -97,10 +138,9 @@ export async function createHandlers(dataDir, log = () => {}) {
         const name         = absPath.split('/').pop();
         const fileSize     = fileStat.size;
         const key          = `${name}::${fileSize}`;
-        const pdfBytes     = await readFile(absPath);
         const chunksWithId = chunks.map(c => ({ id: randomUUID(), text: c.text, page: c.page }));
 
-        await dbSaveDocument(db, docsDir, key, name, numPages, fileSize, chunksWithId, embVecs, pageTexts, pdfBytes);
+        await dbSaveDocument(db, docsDir, key, name, numPages, fileSize, chunksWithId, embVecs, pageTexts, absPath);
 
         // Update in-memory index
         for (let i = 0; i < chunksWithId.length; i++) {
@@ -109,7 +149,17 @@ export async function createHandlers(dataDir, log = () => {}) {
         }
         oramaDb = await buildOramaIndex(chunkMeta.map((c, i) => ({ text: c.text, idx: i })));
         log(`  Done: ${name} — ${numPages} pages, ${chunks.length} passages`);
-        return { name, key, numPages, passages: chunks.length };
+
+        const result = { name, key, numPages, passages: chunks.length, totalChunks: chunkMeta.length };
+        if (evicted.length) {
+          const names = evicted.map(e => `"${e.name}" (${e.chunksFreed} chunks)`).join(', ');
+          result.evicted = evicted;
+          result.warning =
+            `Index was full — automatically removed ${evicted.length} oldest document${evicted.length > 1 ? 's' : ''} to make space: ${names}. ` +
+            `Total: ${chunkMeta.length.toLocaleString()}/${MAX_CHUNKS.toLocaleString()} chunks. ` +
+            `Let the user know if any of these were still needed.`;
+        }
+        return result;
       }
 
       case 'search_documents': {
@@ -119,7 +169,7 @@ export async function createHandlers(dataDir, log = () => {}) {
           throw new Error('No PDFs are indexed. Use ingest_document(path) to add a PDF first.');
         }
         const [queryVec] = await embedBatch([query], log);
-        const bm25Hits   = await oramaSearch(oramaDb, query, Math.max(50, 3 * k));
+        const bm25Hits   = await oramaSearch(oramaDb, query, Math.max(200, 3 * k));
         const topIdxs    = hybridSearch(queryVec, k, bm25Hits, chunkVecs);
         return topIdxs.map((idx, rank) => ({
           rank: rank + 1,
@@ -129,11 +179,32 @@ export async function createHandlers(dataDir, log = () => {}) {
         }));
       }
 
+      case 'remove_document': {
+        const name = String(args.name ?? '').trim();
+        if (!name) throw new Error('`name` must be a non-empty string');
+        const docs = await dbListDocuments(db);
+        const doc  = docs.find(d => d.name === name);
+        if (!doc) throw new Error(`No indexed PDF named "${name}". Use list_documents for exact names.`);
+
+        await dbDeleteDocument(db, docsDir, doc.key);
+
+        // Drop from in-memory index
+        const removed = new Set();
+        for (let i = chunkMeta.length - 1; i >= 0; i--) {
+          if (chunkMeta[i].name === name) { removed.add(i); chunkMeta.splice(i, 1); chunkVecs.splice(i, 1); }
+        }
+        oramaDb = await buildOramaIndex(chunkMeta.map((c, i) => ({ text: c.text, idx: i })));
+        log(`Removed: ${name} (${removed.size} chunks freed)`);
+        return { removed: name, chunksFreed: removed.size, totalChunks: chunkMeta.length };
+      }
+
       case 'list_documents': {
         const docs = await dbListDocuments(db);
         return {
-          indexing:  0,
-          documents: docs.map(d => ({ file: d.name, pages: d.numPages, passages: d.chunkCount })),
+          indexing:    0,
+          totalChunks: chunkMeta.length,
+          chunkLimit:  MAX_CHUNKS,
+          documents:   docs.map(d => ({ file: d.name, pages: d.numPages, passages: d.chunkCount })),
         };
       }
 
