@@ -268,7 +268,7 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # production build → dist/
 npm test         # 224 unit tests (vitest)
-node --test ../bridge/test/bridge.test.mjs  # 23 bridge integration tests
+node --test ../bridge/test/bridge.test.mjs  # 33 bridge integration tests
 npm run test:e2e # 41 Playwright E2E tests (requires npm run dev running)
 npx tsx eval.ts                # PDF search eval — 70 questions, Recall@K
 npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 128/64)
@@ -299,7 +299,7 @@ claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
 cd bridge
 node src/cli.mjs                # MCP relay on ws://127.0.0.1:9334
 node src/cli.mjs --port 9335    # custom port
-node --test test/bridge.test.mjs  # 23 bridge integration tests
+node --test test/bridge.test.mjs  # 33 bridge integration tests
 ```
 
 > **Note:** The bridge uses `ws://` (not `wss://`), so the browser app must be opened over `http://` or `https://pagehound.dev` (which allows localhost WebSocket connections). `ws://127.0.0.1` is exempt from mixed-content rules in all major browsers.
@@ -353,7 +353,7 @@ node --test test/bridge.test.mjs  # 23 bridge integration tests
 
 | File | Purpose |
 |---|---|
-| `bridge.test.mjs` | 23 integration tests — MCP protocol, relay, all 12 core tool round-trips, timeout, arg validation, CLAUDE.md injection |
+| `bridge.test.mjs` | 33 integration tests — MCP protocol, relay, all 18 tool round-trips, timeout, arg validation, CLAUDE.md injection, security (origin, parse error, agent passthrough) |
 
 ---
 

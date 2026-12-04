@@ -30,7 +30,7 @@ function start(opts = {}) {
     input.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return next();
   };
-  return { bridge, rpc, input };
+  return { bridge, rpc, next, input };
 }
 
 function connectTab(bridge, origin = ORIGIN) {
@@ -485,5 +485,209 @@ test('list_projects returns project list', async () => {
   assert.equal(result.length, 2);
   assert.equal(result[0].id, 'my-app');
   tab.close();
+  bridge.close();
+});
+
+test('relate_memories relays from_id, to_id, relation_type and returns ok', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'relate_memories');
+    assert.equal(m.args.from_id, 'mem-new');
+    assert.equal(m.args.to_id, 'mem-old');
+    assert.equal(m.args.relation_type, 'SUPERSEDES');
+    tab.send(JSON.stringify({ id: m.id, result: { ok: true, from_id: 'mem-new', to_id: 'mem-old', relation_type: 'SUPERSEDES' } }));
+  };
+  const r = await rpc(1, 'tools/call', {
+    name: 'relate_memories',
+    arguments: { from_id: 'mem-new', to_id: 'mem-old', relation_type: 'SUPERSEDES' },
+  });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.ok, true);
+  tab.close();
+  bridge.close();
+});
+
+test('get_related_memories relays id and returns relation list', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'get_related_memories');
+    assert.equal(m.args.id, 'mem-abc');
+    tab.send(JSON.stringify({ id: m.id, result: [
+      { memory: { id: 'mem-xyz', text: 'related fact' }, relation_type: 'PART_OF', direction: 'outgoing' },
+    ]}));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'get_related_memories', arguments: { id: 'mem-abc' } });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result[0].relation_type, 'PART_OF');
+  assert.equal(result[0].memory.id, 'mem-xyz');
+  tab.close();
+  bridge.close();
+});
+
+test('delete_memory relays id and returns deleted confirmation', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'delete_memory');
+    assert.equal(m.args.id, 'mem-abc');
+    tab.send(JSON.stringify({ id: m.id, result: { ok: true, deleted: 'mem-abc' } }));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'delete_memory', arguments: { id: 'mem-abc' } });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.deleted, 'mem-abc');
+  tab.close();
+  bridge.close();
+});
+
+test('list_memories relays and returns all memories', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  const mockMems = [
+    { id: 'mem-1', text: 'Use PostgreSQL.', type: 'architectural_decision' },
+    { id: 'mem-2', text: 'Prefer TypeScript.', type: 'preference' },
+  ];
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'list_memories');
+    tab.send(JSON.stringify({ id: m.id, result: mockMems }));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'list_memories', arguments: {} });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.length, 2);
+  assert.equal(result[1].type, 'preference');
+  tab.close();
+  bridge.close();
+});
+
+test('get_memory_summary relays and returns breakdown', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'get_memory_summary');
+    tab.send(JSON.stringify({ id: m.id, result: {
+      total: 7,
+      by_type: { fact: 3, preference: 2, lesson: 1, decision: 1 },
+      by_project: { 'my-app': 5, '(global)': 2 },
+      top_tags: [{ tag: 'auth', count: 3 }],
+    }}));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'get_memory_summary', arguments: {} });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.total, 7);
+  assert.equal(result.by_type.fact, 3);
+  tab.close();
+  bridge.close();
+});
+
+test('get_memory_history relays id and returns version chain', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    assert.equal(m.tool, 'get_memory_history');
+    assert.equal(m.args.id, 'mem-abc');
+    tab.send(JSON.stringify({ id: m.id, result: [
+      { id: 'mem-abc-v2', text: 'Updated fact.', agent: 'codex', timestamp: '2024-12-01T00:00:00Z' },
+      { id: 'mem-abc-v1', text: 'Original fact.', agent: 'claude-code', timestamp: '2024-11-01T00:00:00Z' },
+    ]}));
+  };
+  const r = await rpc(1, 'tools/call', { name: 'get_memory_history', arguments: { id: 'mem-abc' } });
+  assert.equal(r.result.isError, undefined);
+  const result = JSON.parse(r.result.content[0].text);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].id, 'mem-abc-v2');
+  assert.equal(result[1].agent, 'claude-code');
+  tab.close();
+  bridge.close();
+});
+
+// ── Security + edge cases ─────────────────────────────────────────────────────
+
+test('ping returns empty result', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const r = await rpc(1, 'ping', {});
+  assert.deepEqual(r.result, {});
+  bridge.close();
+});
+
+test('agent name from clientInfo is forwarded to tab in every tool call', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  let receivedAgent;
+  tab.onmessage = e => {
+    const m = JSON.parse(e.data);
+    receivedAgent = m.agent;
+    tab.send(JSON.stringify({ id: m.id, result: [] }));
+  };
+  await rpc(1, 'initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'my-codex' } });
+  await rpc(2, 'tools/call', { name: 'list_documents', arguments: {} });
+  assert.equal(receivedAgent, 'my-codex');
+  tab.close();
+  bridge.close();
+});
+
+test('remaining tools reject bad args before reaching tab', async () => {
+  const { bridge, rpc } = start();
+  await bridge.ready;
+  const tab = await connectTab(bridge);
+  let tabCallCount = 0;
+  tab.onmessage = () => tabCallCount++;
+
+  const badCalls = [
+    { name: 'relate_memories',      arguments: { from_id: 'a', to_id: 'b', relation_type: 'INVALID' } },  // bad relation_type
+    { name: 'relate_memories',      arguments: { from_id: '', to_id: 'b', relation_type: 'SUPERSEDES' } }, // empty from_id
+    { name: 'relate_memories',      arguments: { from_id: 'a', to_id: '', relation_type: 'SUPERSEDES' } }, // empty to_id
+    { name: 'get_related_memories', arguments: { id: '' } },     // empty id
+    { name: 'delete_memory',        arguments: { id: '' } },     // empty id
+    { name: 'delete_memory',        arguments: {} },             // missing id
+    { name: 'get_memory_history',   arguments: { id: '' } },     // empty id
+    { name: 'get_memory_history',   arguments: {} },             // missing id
+    { name: 'update_memory',        arguments: { id: 'x', text: 'ok', type: 'unknown_type' } }, // invalid type
+    { name: 'update_memory',        arguments: { id: '', text: 'ok' } },  // empty id
+    { name: 'search_memory',        arguments: { query: '' } },  // empty query
+    { name: 'search_memory',        arguments: { query: 'ok', k: 0 } },   // k out of range
+    { name: 'search_documents',     arguments: { query: 'ok', k: 99 } },  // k out of range
+  ];
+
+  for (const call of badCalls) {
+    const r = await rpc(1, 'tools/call', call);
+    assert.equal(r.result.isError, true, `${call.name} should fail: ${JSON.stringify(call.arguments)}`);
+    assert.match(r.result.content[0].text, /Invalid arguments/);
+  }
+  assert.equal(tabCallCount, 0, 'no bad call should reach the tab');
+  tab.close();
+  bridge.close();
+});
+
+test('malformed JSON on stdin returns parse error; bridge stays functional', async () => {
+  const { bridge, rpc, input, next } = start();
+  await bridge.ready;
+  // Send garbage — bridge emits a parse-error response (id=null per JSON-RPC spec)
+  input.write('{{not json at all\n');
+  const errMsg = await next();
+  assert.equal(errMsg.error?.code, -32700);
+  assert.equal(errMsg.id, null);
+  // Bridge must still answer subsequent valid requests
+  const ok = await rpc(99, 'ping', {});
+  assert.deepEqual(ok.result, {});
   bridge.close();
 });
