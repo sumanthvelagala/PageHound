@@ -6,8 +6,8 @@ import { createBridge, DEFAULT_ORIGINS, DEFAULT_PORT } from './index.mjs';
 import { createHandlers }           from './nodeHandlers.mjs';
 
 const args  = process.argv.slice(2);
-let port    = Number(process.env.PDF_SEARCH_PORT) || DEFAULT_PORT;
-const extra = (process.env.PDF_SEARCH_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
+let port    = Number(process.env.PAGEHOUND_PORT) || Number(process.env.PDF_SEARCH_PORT) || DEFAULT_PORT;
+const extra = (process.env.PAGEHOUND_ORIGINS ?? process.env.PDF_SEARCH_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
 const log   = (...a) => console.error('[pagehound]', ...a);
 
 for (let i = 0; i < args.length; i++) {
@@ -27,11 +27,13 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 // lsof/ps are POSIX-only; skip this check on Windows (bridge will fail to listen and log a clear error).
 if (process.platform !== 'win32') {
   try {
-    const pid = execSync(`lsof -ti :${port}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    if (pid) {
+    const raw = execSync(`lsof -ti :${port}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    // Sanitize: lsof may return multiple PIDs (one per line); take first, ensure it's an integer.
+    const pid = Number(raw.split('\n')[0].trim());
+    if (Number.isInteger(pid) && pid > 0) {
       const cmd = execSync(`ps -p ${pid} -o args=`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
       if (cmd.includes('cli.mjs')) {
-        process.kill(Number(pid), 'SIGTERM');
+        process.kill(pid, 'SIGTERM');
       } else {
         log(`port ${port} is in use by another process (pid ${pid}). Use --port to pick a different port.`);
         process.exit(1);
@@ -40,8 +42,8 @@ if (process.platform !== 'win32') {
   } catch { /* port is free */ }
 }
 
-// Standalone data dir: $PDF_SEARCH_DATA_DIR or ~/.pagehound/
-const dataDir = process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
+// Standalone data dir: $PAGEHOUND_DATA_DIR (or legacy $PDF_SEARCH_DATA_DIR) or ~/.pagehound/
+const dataDir = process.env.PAGEHOUND_DATA_DIR ?? process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
 
 log(`Starting standalone mode — data at ${dataDir}`);
 const localHandlers = await createHandlers(dataDir, log);

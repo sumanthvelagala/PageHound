@@ -1,5 +1,5 @@
 /**
- * Connects this tab to the local pdf-search-bridge (see ../bridge) so Claude can call
+ * Connects this tab to the local pagehound bridge (see ../bridge) so AI agents can call
  * search_documents / list_documents / read_page over MCP. Everything stays on this machine:
  * the tab opens a WebSocket to 127.0.0.1 and answers tool calls with its in-memory index.
  *

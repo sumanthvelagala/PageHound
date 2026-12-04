@@ -1,15 +1,15 @@
 /**
- * pdf-search-bridge
+ * pagehound bridge
  *
- *   Claude ──MCP (JSON-RPC over stdio)──▶ this process
- *                                              ├──JSON over WebSocket──▶ browser tab  (Mode 2: tab connected)
+ *   Agent ──MCP (JSON-RPC over stdio)──▶ this process
+ *                                              ├──JSON over WebSocket──▶ browser tab  (Mode 1: tab connected)
  *                                              └──local Node handlers──▶ ~/.pagehound/ (Mode 2: standalone)
  *
  * Mode detection is automatic: if a browser tab connects, it is used as the compute layer.
  * If no tab is connected, tool calls are handled locally using PGlite + Transformers.js.
  *
  * Tab protocol (JSON text frames):
- *   tab → bridge   {"type":"hello","app":"pdf-search","version":"..."}
+ *   tab → bridge   {"type":"hello","app":"pagehound","version":"..."}
  *   bridge → tab   {"id":"<n>","tool":"search_documents","args":{...}}
  *   tab → bridge   {"id":"<n>","result":<any JSON>}   or   {"id":"<n>","error":"message"}
  */
@@ -635,7 +635,7 @@ export function createBridge({
 
     switch (method) {
       case 'initialize':
-        if (params?.clientInfo?.name) agentName = params.clientInfo.name;
+        if (params?.clientInfo?.name) agentName = String(params.clientInfo.name).slice(0, 128);
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
           capabilities: { tools: {} },
