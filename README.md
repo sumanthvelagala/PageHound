@@ -2,9 +2,9 @@
 
 **Live:** https://pagehound.dev
 
-Search your PDFs and give AI agents a persistent, shared memory — all running privately in your browser. No account, no server, no uploads.
+Search your PDFs and give AI agents a persistent, shared memory — running privately on your machine. No account, no server, no uploads.
 
-**Stack:** TypeScript · Vite · PGlite · PDF.js · Transformers.js · ONNX Runtime Web · Orama · Cloudflare Pages
+**Stack:** TypeScript · Vite · PGlite · PDF.js · Transformers.js · ONNX Runtime Web · Orama · Cloudflare Pages · Node.js
 
 ---
 
@@ -25,6 +25,30 @@ Search your PDFs and give AI agents a persistent, shared memory — all running 
 
 ---
 
+## Operating modes
+
+The bridge auto-detects which mode to use. No config needed.
+
+**Mode 1 — Browser-only** (no bridge installed)
+```
+Browser tab → OPFS + PGlite (data in browser) → PDF search + memories work, no agent access
+```
+
+**Mode 2 — Standalone** (bridge running, no tab required)
+```
+Claude/Codex ──stdio──▶ bridge ──▶ ~/.pagehound/ (PGlite + PDFs)
+```
+Full offline. All 19 tools work without opening a browser.
+
+**Mode 3 — Bridge + tab** (browser tab also open)
+```
+Claude/Codex ──stdio──▶ bridge ──WebSocket──▶ browser tab (uses tab as compute layer)
+Browser tab            ◀──────────────────── ws://127.0.0.1:9334
+```
+Backward-compatible relay. Tab shows live search results as the agent searches.
+
+---
+
 ## End-to-end architecture
 
 ```
@@ -35,22 +59,26 @@ Search your PDFs and give AI agents a persistent, shared memory — all running 
                            │  MCP JSON-RPC 2.0 over stdio
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                   bridge/  (Node.js, zero deps)                     │
+│                   bridge/  (Node.js)                                │
 │                                                                     │
-│  cli.mjs ──▶ index.mjs (MCP handler + WebSocket relay)             │
+│  cli.mjs ──▶ index.mjs (MCP handler, arg validation, CLAUDE.md)   │
 │              ws.mjs    (zero-dep RFC 6455 WS server)                │
 │                                                                     │
-│  • Captures agent identity from MCP initialize → clientInfo.name   │
-│  • Validates tool args before forwarding                            │
-│  • 30 s timeout, 60 kB result cap, one active tab at a time        │
-│  • Writes CLAUDE.md Tier 0 block after set_project /               │
-│    update_current_work (<!-- PageHound:start/end --> markers)       │
+│  ┌─ Standalone mode (no tab) ─────────────────────────────────┐    │
+│  │  nodeHandlers.mjs — dispatch for all 19 tools              │    │
+│  │  nodeStore.mjs    — PGlite Node (memories, projects, docs) │    │
+│  │  nodeSearch.mjs   — pdfjs + Transformers.js + Orama RRF    │    │
+│  │  Data: ~/.pagehound/pgdata/  +  ~/.pagehound/docs/         │    │
+│  └────────────────────────────────────────────────────────────┘    │
+│                           │  (fallback when no tab)                │
+│  ┌─ Relay mode (tab connected) ───────────────────────────────┐    │
+│  │  JSON text frames over WebSocket ws://127.0.0.1:9334       │    │
+│  └────────────────────────────────────────────────────────────┘    │
 └──────────────────────────┬──────────────────────────────────────────┘
-                           │  JSON text frames
-                           │  WebSocket ws://127.0.0.1:9334
+                           │  WebSocket (optional)
                            ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                   browser/  (PageHound tab)                         │
+│                   browser/  (PageHound tab — optional)              │
 │                                                                     │
 │  ┌─────────────────────────────────────────────────────────────┐   │
 │  │  main.ts — app entry, UI wiring, MCP handler dispatch       │   │
@@ -59,21 +87,11 @@ Search your PDFs and give AI agents a persistent, shared memory — all running 
 │              │                        │                             │
 │  ┌───────────▼──────────┐  ┌──────────▼─────────────────────────┐  │
 │  │   PDF pipeline       │  │   Memory + KG pipeline             │  │
-│  │                      │  │                                     │  │
 │  │  pdfRenderer.ts      │  │  storage.ts (PGlite + OPFS)        │  │
-│  │  chunker.ts          │  │  ├─ memories table                 │  │
-│  │  embedder.worker.ts  │  │  │    versioned, soft-deleted      │  │
-│  │  rrf.ts              │  │  ├─ memory_relations table (KG)    │  │
-│  │  Orama BM25          │  │  ├─ projects table                 │  │
-│  └──────────────────────┘  │  ├─ documents / chunks / embeddings│  │
-│                             │  └─ OPFS snapshots dir            │  │
-│                             └────────────────────────────────────┘  │
-│                                                                     │
-│  ┌──────────────────────────────────────────────────────────────┐   │
-│  │  PGlite (PostgreSQL in WASM)      OPFS                       │   │
-│  │  opfs://pagehound  ◄────────────  pagehound-pdfs/*.pdf       │   │
-│  │  (pgdata)                         pagehound-snapshots/*.json │   │
-│  └──────────────────────────────────────────────────────────────┘   │
+│  │  chunker.ts          │  │  ├─ memories · memory_relations     │  │
+│  │  embedder.worker.ts  │  │  ├─ projects · documents · chunks  │  │
+│  │  rrf.ts · Orama BM25 │  │  └─ OPFS snapshots dir            │  │
+│  └──────────────────────┘  └────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -194,11 +212,12 @@ Relation types:
 
 ---
 
-## MCP tools (18 total)
+## MCP tools (19 total)
 
 ### PDF tools
 | Tool | Description |
 |---|---|
+| `ingest_document` | Add a PDF by filesystem path — no browser required. Extracts, chunks, and embeds locally into `~/.pagehound/`. Use this in standalone mode |
 | `search_documents` | Semantic + keyword search over loaded PDFs. Returns verbatim passages with file name + page number |
 | `list_documents` | List loaded PDFs with page and passage counts |
 | `read_page` | Return full indexed text of one page |
@@ -275,34 +294,46 @@ npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 
 npx tsx memeval.ts             # memory retrieval eval — flat + structured + isolation
 npx tsx llmeval.ts             # LLM tool-use eval — 15 scenarios, store/update/supersede/guard
 npx tsx llmeval.ts --model gpt-4o  # run with more capable model
-npx tsx tooleval.ts            # Codex tool-use eval — 22 scenarios across all 18 tools
+npx tsx tooleval.ts            # Codex tool-use eval — 22 scenarios across all 19 tools
 npx tsx tooleval.ts --only jwt_dedup,set_project  # run specific scenarios
+npx tsx standaloneEval.ts      # Standalone E2E eval — real bridge + real PDF, cross-session recall
 npx tsx abeval.ts              # A/B agent eval — Codex with vs without PageHound memory
 npx tsx abeval.ts --hard       # harder tasks only (code gen, adversarial, traps)
 npx tsx abeval.ts --no-hint    # organic mode — no AGENTS.md memory hint
 ```
 
-### MCP bridge
+### MCP bridge — standalone mode (no browser required)
 
-**Register once with Claude Code:**
+**Install deps and register with Claude Code:**
 ```bash
+cd bridge && npm install
 claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
 ```
 
 **Each session:**
-1. Run `claude` — bridge starts automatically
-2. Open https://pagehound.dev/app — chip shows **Bridge: on** when connected
-3. Ask Claude anything about your PDFs or tell it to remember something
+1. Run `claude` — bridge starts, loads `~/.pagehound/` automatically
+2. Tell Claude to `ingest_document("/path/to/doc.pdf")` to index a PDF
+3. Claude can now search, store memories, and manage projects — no browser tab needed
 
-**Run bridge manually:**
-```bash
-cd bridge
-node src/cli.mjs                # MCP relay on ws://127.0.0.1:9334
-node src/cli.mjs --port 9335    # custom port
-node --test test/bridge.test.mjs  # 33 bridge integration tests
+**Data stored at `~/.pagehound/`:**
+```
+~/.pagehound/
+  pgdata/   ← PGlite PostgreSQL files (memories, projects, chunks, embeddings)
+  docs/     ← PDF copies
 ```
 
-> **Note:** The bridge uses `ws://` (not `wss://`), so the browser app must be opened over `http://` or `https://pagehound.dev` (which allows localhost WebSocket connections). `ws://127.0.0.1` is exempt from mixed-content rules in all major browsers.
+**Browser tab is optional.** Open https://pagehound.dev/app if you want a UI to browse memories and search results visually. The chip shows **Bridge: on** when connected.
+
+**Run bridge manually / test:**
+```bash
+cd bridge
+node src/cli.mjs                        # standalone on ws://127.0.0.1:9334
+node src/cli.mjs --port 9335            # custom port
+PDF_SEARCH_DATA_DIR=/tmp/test node src/cli.mjs  # custom data dir
+node --test test/bridge.test.mjs        # 33 bridge integration tests
+```
+
+> **Note:** The bridge uses `ws://` (not `wss://`), so the browser app must be opened over `http://` or `https://pagehound.dev`. `ws://127.0.0.1` is exempt from mixed-content rules in all major browsers.
 
 ---
 
@@ -345,15 +376,18 @@ node --test test/bridge.test.mjs  # 33 bridge integration tests
 
 | File | Purpose |
 |---|---|
-| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio) + WebSocket tab relay, all 18 tool definitions, CLAUDE.md write logic, hard guards for lesson/architectural_decision deletion |
+| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio) + WebSocket tab relay, all 19 tool definitions, CLAUDE.md write logic, `localHandlers` fallback for standalone mode |
 | `ws.mjs` | Zero-dependency RFC 6455 WebSocket server |
-| `cli.mjs` | Entry point — `--port`, `--origin` flags |
+| `cli.mjs` | Entry point — `--port`, `--origin`, `PDF_SEARCH_DATA_DIR` env var |
+| `nodeHandlers.mjs` | Standalone dispatcher — implements all 19 tools locally using PGlite + Transformers.js; maintains in-memory embedding + BM25 caches |
+| `nodeStore.mjs` | PGlite Node backend — all memory, project, and document SQL ops; port of `browser/src/storage.ts` |
+| `nodeSearch.mjs` | PDF extraction (pdfjs-dist legacy), chunking, `all-MiniLM-L6-v2` q8 embedding (lazy-loaded), Orama BM25, hybrid RRF search |
 
 ### bridge/test/
 
 | File | Purpose |
 |---|---|
-| `bridge.test.mjs` | 33 integration tests — MCP protocol, relay, all 18 tool round-trips, timeout, arg validation, CLAUDE.md injection, security (origin, parse error, agent passthrough) |
+| `bridge.test.mjs` | 33 integration tests — MCP protocol, relay, all 19 tool round-trips, timeout, arg validation, CLAUDE.md injection, security (origin, parse error, agent passthrough) |
 
 ---
 
@@ -426,9 +460,31 @@ One failure: PART_OF relation is too subtle for gpt-4o-mini without stronger pro
 
 ---
 
+### Standalone E2E eval — `standaloneEval.ts`
+
+Does the standalone bridge work without a browser tab, and do memories persist across separate Codex sessions?
+
+**5/5 checks passed (100%)** — 2 sessions, model: Codex
+
+| Session | Task | Result |
+|---|---|---|
+| 1 | `ingest_document` → "Attention Is All You Need" (15 pages, 68 passages) | ✔ indexed |
+| 1 | `search_documents("multi-head attention")` → found page 5, 8 heads, 64 dim keys/values | ✔ retrieved |
+| 1 | `store_memory("The Transformer base model uses eight parallel attention heads…")` | ✔ stored |
+| 2 | `search_memory("attention heads Transformer")` → returned exact memory from session 1 | ✔ recalled |
+| 2 | `list_documents` → saw indexed PDF with 15 pages and 68 passages | ✔ persisted |
+
+Cross-session persistence confirmed: session 2 has no context from session 1, yet retrieves the stored memory and sees the indexed document — both from `~/.pagehound/`.
+
+```bash
+npx tsx standaloneEval.ts   # ~2 min on first run (downloads 22 MB embedding model)
+```
+
+---
+
 ### Codex tool-use eval — `tooleval.ts`
 
-Does Codex call the right tool, with the right args, in the right order — across all 18 PageHound tools?
+Does Codex call the right tool, with the right args, in the right order — across all 19 PageHound tools?
 
 **38/38 checks passed (100%)** — 22 scenarios, model: Codex
 

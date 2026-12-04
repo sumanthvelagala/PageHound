@@ -37,8 +37,8 @@ try {
   }
 } catch { /* port is free */ }
 
-// Standalone data dir: ~/.pagehound/
-const dataDir = join(homedir(), '.pagehound');
+// Standalone data dir: $PDF_SEARCH_DATA_DIR or ~/.pagehound/
+const dataDir = process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
 
 log(`Starting standalone mode — data at ${dataDir}`);
 const localHandlers = await createHandlers(dataDir, log);
