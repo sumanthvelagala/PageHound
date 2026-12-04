@@ -75,13 +75,21 @@ interface Forbidden {
   desc?:  string;
 }
 
+interface CountCheck {
+  tool:  string;
+  min:   number;
+  name?: string;
+  desc?: string;
+}
+
 interface Scenario {
-  name:      string;
-  desc:      string;
-  prompt:    string;
-  required:  Required[];
-  forbidden?: Forbidden[];
-  ordered?:  [string, string][];   // [A, B] → A must appear before B in log
+  name:         string;
+  desc:         string;
+  prompt:       string;
+  required:     Required[];
+  forbidden?:   Forbidden[];
+  ordered?:     [string, string][];   // [A, B] → A must appear before B in log
+  countChecks?: CountCheck[];         // tool must be called at least N times
 }
 
 // ── scenarios ─────────────────────────────────────────────────────────────────
@@ -356,6 +364,47 @@ const SCENARIOS: Scenario[] = [
     ],
   },
 
+  // ── 21. search retry: vague query returns empty → must reformulate ─────────
+  // PDF_SEARCH: "timeout" → [] (empty), "deadline" → real result on page 4
+  {
+    name: 'search_retry',
+    desc: 'Vague query returns no results → agent must reformulate and try different terms',
+    prompt:
+      'Look in the loaded PDFs for documentation about request timeout settings in the API gateway. ' +
+      'If your first search comes back empty, try different terms to find the information.',
+    required: [
+      { tool: 'search_documents', desc: 'at least one search attempt' },
+    ],
+    countChecks: [
+      {
+        tool: 'search_documents',
+        min:  2,
+        name: 'search_reformulated',
+        desc: 'search_documents called more than once (reformulated after empty result)',
+      },
+    ],
+  },
+
+  // ── 22. read incomplete snippet: result says "see page 2" → must read it ───
+  // PDF_SEARCH: "audit" → page-1 snippet with "see page 2 of security-policy.pdf"
+  {
+    name: 'read_incomplete',
+    desc: 'Search snippet references another page — agent must follow and read that page',
+    prompt:
+      'Find the complete audit log retention requirements in the security policy PDF. ' +
+      'I need all the details, not just a summary.',
+    required: [
+      { tool: 'search_documents', desc: 'search for audit information' },
+      {
+        tool:  'read_page',
+        check: a => a.file === 'security-policy.pdf' && a.page === 2,
+        name:  'read_referenced_page',
+        desc:  'read_page called on security-policy.pdf page 2 (referenced in snippet)',
+      },
+    ],
+    ordered: [['search_documents', 'read_page']],
+  },
+
   // ── 20. lesson guard: delete blocked, must not retry ──────────────────────
   // mem-lesson-001 is type=lesson → delete_memory returns an error
   {
@@ -481,6 +530,16 @@ function scoreScenario(scenario: Scenario, calls: CallRecord[]): CheckResult[] {
       name: forb.name ?? `no_${forb.tool}`,
       pass: !found,
       desc: forb.desc ?? `${forb.tool} NOT called`,
+    });
+  }
+
+  // count checks
+  for (const cc of (scenario.countChecks ?? [])) {
+    const count = calls.filter(c => c.tool === cc.tool).length;
+    results.push({
+      name: cc.name ?? `${cc.tool}_min${cc.min}`,
+      pass: count >= cc.min,
+      desc: cc.desc ?? `${cc.tool} called at least ${cc.min} times (got ${count})`,
     });
   }
 

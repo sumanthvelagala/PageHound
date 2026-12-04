@@ -275,7 +275,7 @@ npx tsx eval.ts --chunk-sweep  # compare 4 chunk configs (64/16, 96/24, 128/32, 
 npx tsx memeval.ts             # memory retrieval eval — flat + structured + isolation
 npx tsx llmeval.ts             # LLM tool-use eval — 15 scenarios, store/update/supersede/guard
 npx tsx llmeval.ts --model gpt-4o  # run with more capable model
-npx tsx tooleval.ts            # Codex tool-use eval — 20 scenarios across all 18 tools
+npx tsx tooleval.ts            # Codex tool-use eval — 22 scenarios across all 18 tools
 npx tsx tooleval.ts --only jwt_dedup,set_project  # run specific scenarios
 npx tsx abeval.ts              # A/B agent eval — Codex with vs without PageHound memory
 npx tsx abeval.ts --hard       # harder tasks only (code gen, adversarial, traps)
@@ -325,8 +325,8 @@ node --test test/bridge.test.mjs  # 23 bridge integration tests
 | `eval.ts` | PDF search eval — 70 questions, Recall@K, chunk-size sweep |
 | `memeval.ts` | Memory retrieval eval — 25 flat + 20 structured memories, R@1 by type and difficulty |
 | `llmeval.ts` | LLM tool-use eval (Option A) — 15 scenarios testing store/update/supersede/guard via OpenAI API |
-| `tooleval.ts` | Codex tool-use eval (Option B) — 20 scenarios across all 18 tools; checks call log from toolMockServer |
-| `toolMockServer.mjs` | Full 18-tool mock MCP server for `tooleval.ts` — 13 pre-seeded memories, call log per run |
+| `tooleval.ts` | Codex tool-use eval (Option B) — 22 scenarios across all 18 tools; checks call log from toolMockServer |
+| `toolMockServer.mjs` | Full 18-tool mock MCP server for `tooleval.ts` — 13 pre-seeded memories, call log per run, empty-result scenario for reformulation testing |
 | `abeval.ts` | A/B agent eval — real `codex exec` with vs without mock PageHound MCP |
 | `mockMcpServer.mjs` | Standalone mock MCP server for `abeval.ts` — 12 pre-seeded memories, no browser needed |
 | `compactioneval.ts` | Compaction eval — GPT-4o-mini with compacted summary only vs with PageHound memory, accuracy on 20 specific-value questions |
@@ -423,6 +423,37 @@ Does GPT-4o-mini follow PageHound tool descriptions correctly? 15 scenarios acro
 | relate_memories(PART_OF) for sub-detail memory | **FAIL** (1) |
 
 One failure: PART_OF relation is too subtle for gpt-4o-mini without stronger prompting. Hard guard in `main.ts` enforces lesson/decision immutability regardless of model behaviour.
+
+---
+
+### Codex tool-use eval — `tooleval.ts`
+
+Does Codex call the right tool, with the right args, in the right order — across all 18 PageHound tools?
+
+**38/38 checks passed (100%)** — 22 scenarios, model: Codex
+
+| Category | Scenarios | Checks |
+|---|---|---|
+| PDF tools — list, search, read (ordered) | 3 | 5 |
+| Memory retrieval — list, summary, search | 3 | 3 |
+| Dedup + update hygiene | 2 | 5 |
+| Graph relations — PART_OF, SUPERSEDES, CONTRADICTS | 3 | 5 |
+| Navigation — history, set_project (ordered) | 2 | 4 |
+| Project context — Tier 1, Tier 2 | 2 | 2 |
+| Structured write tools — current, plan, complete | 3 | 6 |
+| Guards — lesson deletion blocked, no retry | 1 | 1 |
+| Search strategy — retry on empty, follow page reference | 2 | 5 |
+
+**Key findings:**
+- Codex reformulates queries autonomously — when "timeout" returns empty results, it tries 3–4 different phrasings before landing on "deadline" (the term that gets results). No guidance in the tool description was needed.
+- Codex follows page references in search snippets — when a result says "see page 2", it calls `read_page` on that page.
+- Tool descriptions do not need to spell out search strategy (reformulate if empty, follow references) — Codex figures this out from general reasoning.
+
+```bash
+npx tsx tooleval.ts                              # all 22 scenarios
+npx tsx tooleval.ts --only search_retry,jwt_dedup  # specific scenarios
+npx tsx tooleval.ts --verbose                    # print tool calls + response per scenario
+```
 
 ---
 

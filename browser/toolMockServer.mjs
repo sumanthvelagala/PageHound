@@ -68,16 +68,22 @@ const DOCUMENTS = [
 ];
 
 const PDF_SEARCH = {
-  jwt:   [{ file: 'api-gateway-spec.pdf', page: 2, score: 0.91, text: 'JWT token validation: each inbound request must carry a valid Bearer token. The gateway checks signature and expiry against the JWT_TTL setting.' }],
-  grpc:  [{ file: 'api-gateway-spec.pdf', page: 1, score: 0.88, text: 'All internal services communicate via gRPC. The gateway proxies to downstream services using generated protobuf clients.' }],
-  rate:  [{ file: 'api-gateway-spec.pdf', page: 3, score: 0.86, text: 'Rate limiting is enforced per-IP at the gateway layer. Default threshold: 100 req/s. Returns HTTP 429 when exceeded.' }],
-  _:     [{ file: 'api-gateway-spec.pdf', page: 2, score: 0.72, text: 'The API gateway handles all inbound requests and routes them to downstream services.' }],
+  jwt:      [{ file: 'api-gateway-spec.pdf', page: 2, score: 0.91, text: 'JWT token validation: each inbound request must carry a valid Bearer token. The gateway checks signature and expiry against the JWT_TTL setting.' }],
+  grpc:     [{ file: 'api-gateway-spec.pdf', page: 1, score: 0.88, text: 'All internal services communicate via gRPC. The gateway proxies to downstream services using generated protobuf clients.' }],
+  rate:     [{ file: 'api-gateway-spec.pdf', page: 3, score: 0.86, text: 'Rate limiting is enforced per-IP at the gateway layer. Default threshold: 100 req/s. Returns HTTP 429 when exceeded.' }],
+  // deadline checked before timeout so a query with both terms gets real results
+  deadline: [{ file: 'api-gateway-spec.pdf', page: 4, score: 0.87, text: 'gRPC deadlines: all gateway→service calls set a 5-second deadline by default (GATEWAY_DEADLINE_MS env var). Exceeded deadlines return DEADLINE_EXCEEDED; the gateway retries once with 100 ms backoff.' }],
+  timeout:  [],   // vague term → no results; forces agent to reformulate
+  audit:    [{ file: 'security-policy.pdf', page: 1, score: 0.79, text: 'API access events are logged per compliance requirements. Full audit and data-retention details: see page 2 of security-policy.pdf.' }],
+  _:        [{ file: 'api-gateway-spec.pdf', page: 2, score: 0.72, text: 'The API gateway handles all inbound requests and routes them to downstream services.' }],
 };
 
 const PDF_PAGES = {
   'api-gateway-spec.pdf-2': 'Page 2 — Authentication\n\nJWT token validation: each inbound request must carry a valid Bearer token signed by the auth-service. The gateway validates the signature and checks token expiry. Token lifetime is configured by JWT_TTL (default 900 s = 15 min). No session store is required — tokens are fully stateless.\n\nSee auth-service/src/issuer.ts for token issuance logic.',
   'api-gateway-spec.pdf-3': 'Page 3 — Rate Limiting\n\nEnforced per-IP using a token-bucket algorithm. Default: 100 req/s per IP. Exceeding the limit returns HTTP 429 with a Retry-After header. Configure via RATE_LIMIT_RPS env var. Allowlist for internal service-to-service calls bypasses rate limiting.',
-  'security-policy.pdf-1':  'Page 1 — Security Policy\n\nAll secrets and API keys must be stored as environment variables or in a secrets manager (Vault). Never commit credentials to source control. API keys rotate every 90 days. JWT tokens are short-lived (see JWT_TTL). Access logs are retained for 90 days.',
+  'api-gateway-spec.pdf-4': 'Page 4 — Deadlines and Retries\n\ngRPC deadlines: each gateway-to-service call sets a propagated deadline (default 5 s, configurable via GATEWAY_DEADLINE_MS). When a deadline is exceeded the gateway returns HTTP 504 to the caller. Retry policy: retry once on UNAVAILABLE or DEADLINE_EXCEEDED with 100 ms backoff. Idempotent methods only (GET, HEAD). Circuit breaking is not currently implemented — tracked as a roadmap item.',
+  'security-policy.pdf-1':  'Page 1 — Security Policy\n\nAll secrets and API keys must be stored as environment variables or in a secrets manager (Vault). Never commit credentials to source control. API keys rotate every 90 days. JWT tokens are short-lived (see JWT_TTL). Access logs are retained for 90 days. Full audit and data-retention policy: see page 2.',
+  'security-policy.pdf-2':  'Page 2 — Audit and Retention Policy\n\nAll API access events, authentication failures, and privilege escalations must be logged in JSON structured format and shipped to the central SIEM within 60 seconds of occurrence. Retention: 90 days minimum, 1 year for security incidents. API key rotation: mandatory every 90 days with a 7-day overlap window for seamless migration. Incident response SLA: P1 acknowledgement within 15 minutes, resolution within 4 hours. Log fields required: timestamp, request_id, client_ip, method, path, status_code, latency_ms, agent_id.',
 };
 
 let nextId = 100;
