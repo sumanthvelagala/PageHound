@@ -1,0 +1,48 @@
+name: Publish to npm
+
+# Triggers on a version tag: git tag v0.2.0 && git push --tags
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  test:
+    name: Bridge — integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run bridge tests
+        run: node --test bridge/test/bridge.test.mjs
+
+  publish:
+    name: Publish pagehound to npm
+    needs: test          # only publish if tests pass
+    runs-on: ubuntu-latest
+
+    permissions:
+      id-token: write    # required for --provenance (OIDC token)
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install bridge dependencies
+        run: cd bridge && npm ci
+
+      - name: Verify package contents (dry run)
+        run: cd bridge && npm pack --dry-run
+
+      - name: Publish with provenance
+        run: cd bridge && npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

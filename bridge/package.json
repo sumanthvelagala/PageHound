@@ -7,7 +7,7 @@
   "homepage": "https://pagehound.dev",
   "repository": { "type": "git", "url": "https://github.com/sumanthvelagala/RAG-browser.git" },
   "keywords": ["mcp", "rag", "pdf", "memory", "agent", "claude", "codex", "llm", "pagehound", "knowledge-base"],
-  "bin": { "pdf-search-bridge": "src/cli.mjs" },
+  "bin": { "pagehound": "src/cli.mjs" },
   "main": "src/index.mjs",
   "files": ["src"],
   "engines": { "node": ">=20" },
