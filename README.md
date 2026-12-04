@@ -71,6 +71,12 @@ Agents get just what they need — nothing more:
 | **Tier 2** | 1 call | `get_project_context("decision")` — full text for one type |
 | **Tier 3** | 1 call | `get_memory_history(id)` — full version chain for one memory |
 
+### Live activity feed
+
+Open the **Activity** tab in the drawer while your agent is running. Every tool call streams in live — tool name, a one-line summary, timestamp, and which agent called it. The tab only appears when the bridge is connected.
+
+Useful for debugging: see exactly what the agent searched, what it stored, and in what order — without reading logs.
+
 ### Works without a browser tab
 
 ```bash

@@ -132,7 +132,7 @@ test.describe.serial('MCP bridge round-trip', () => {
     await page.addInitScript((wsUrl: string) => {
       (window as any).__bridgeWsUrl = wsUrl;
     }, `ws://127.0.0.1:${BRIDGE_PORT}`);
-    await page.goto('http://localhost:5173');
+    await page.goto('http://localhost:5173/app');
 
     // 4. Enable the bridge via the chip
     await page.click('#claude-chip');
@@ -206,6 +206,27 @@ test.describe.serial('MCP bridge round-trip', () => {
     });
     const text = (res.result as any)?.content?.[0]?.text as string;
     expect(text).toContain('TypeScript');
+  });
+
+  // ── activity feed ───────────────────────────────────────────────────────────
+
+  test('activity tab appears when bridge connected and shows tool calls', async () => {
+    // Wait for activity tab to be shown (shown when bridge transitions to connected)
+    await page.waitForFunction(
+      () => !document.getElementById('activity-tab')?.hasAttribute('hidden'),
+      { timeout: 10_000 },
+    );
+
+    // Trigger a tool call so the feed has at least one entry
+    await rpc.call(rpcId++, 'tools/call', { name: 'list_memories', arguments: {} });
+
+    await page.click('#library-btn');
+    await page.click('#activity-tab');
+    // renderActivityTab() fires when the tab is clicked; if the WS message
+    // arrives slightly later, onActivity() calls renderActivityTab() again
+    await expect(page.locator('.activity-item').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('.activity-tool').first()).toContainText('list_memories');
+    await page.click('#drawer-close');
   });
 
   // ── delete_memory ───────────────────────────────────────────────────────────

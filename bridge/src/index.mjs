@@ -439,6 +439,32 @@ function writeClaudeMdBlock(block, dir) {
   }
 }
 
+function summarise(tool, args) {
+  const a = args ?? {};
+  switch (tool) {
+    case 'search_documents':     return `"${String(a.query ?? '').slice(0, 60)}"`;
+    case 'list_documents':       return 'listed documents';
+    case 'read_page':            return `${a.file} p.${a.page}`;
+    case 'store_memory':         return `"${String(a.text ?? '').slice(0, 60)}"`;
+    case 'search_memory':        return `"${String(a.query ?? '').slice(0, 60)}"`;
+    case 'list_memories':        return 'listed memories';
+    case 'delete_memory':        return `id ${a.id}`;
+    case 'update_memory':        return `"${String(a.text ?? '').slice(0, 60)}"`;
+    case 'get_memory_history':   return `id ${a.id}`;
+    case 'get_memory_summary':   return 'memory summary';
+    case 'relate_memories':      return `${a.from_id} ${a.relation_type} ${a.to_id}`;
+    case 'get_related_memories': return `id ${a.id}`;
+    case 'list_projects':        return 'listed projects';
+    case 'set_project':          return `project "${a.id}"`;
+    case 'get_project_context':  return `${a.project_id}${a.type ? ` / ${a.type}` : ''}`;
+    case 'update_current_work':  return `"${String(a.text ?? '').slice(0, 60)}"`;
+    case 'add_plan_item':        return `"${String(a.text ?? '').slice(0, 60)}"`;
+    case 'complete_plan_item':   return `id ${a.id}`;
+    case 'ingest_document':      return String(a.path ?? '').split('/').pop() ?? String(a.path ?? '');
+    default:                     return '';
+  }
+}
+
 export function createBridge({
   port = DEFAULT_PORT,
   host = '127.0.0.1',
@@ -561,6 +587,10 @@ export function createBridge({
         text = text.slice(0, maxResultChars) + '\n…[truncated by bridge; ask for fewer results]';
       }
       reply(id, { content: [{ type: 'text', text }] });
+      if (tab) {
+        try { tab.send(JSON.stringify({ type: 'activity', tool: name, summary: summarise(name, params.arguments), agent: agentName, timestamp: Date.now() })); }
+        catch { /* ignore emit errors */ }
+      }
     } catch (err) {
       reply(id, { isError: true, content: [{ type: 'text', text: err.message }] });
     }

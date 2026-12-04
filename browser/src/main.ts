@@ -2,7 +2,7 @@ import './style.css';
 import { loadPDF, renderPage, highlightChunk } from './pdfRenderer';
 import type { PDFDocumentProxy } from './pdfRenderer';
 import { chunkWords, CHUNK_OVERLAP, type Chunk } from './chunker';
-import { createMcpBridge, loadPref, type BridgeStatus } from './mcpBridge';
+import { createMcpBridge, loadPref, type BridgeStatus, type ActivityEvent } from './mcpBridge';
 import {
   dbSaveDocument, dbDeleteDocument, dbLoadAllDocuments,
   dbSaveMemory, dbSoftDeleteMemory, dbUpdateMemory, dbLoadAllMemories,
@@ -871,13 +871,32 @@ const mcp = createMcpBridge(
       if (!text) throw new Error(`No indexed text starts on page ${page} (blank or image-only page?).`);
       return { file, page, note: 'Text starting on this page; the last lines may run into the next page.', text };
     },
+    onActivity(event) {
+      activityLog.unshift(event);
+      if (activityLog.length > 200) activityLog.length = 200;
+      if (activeTab === 'activity' && drawerEl.getAttribute('hidden') === null) {
+        renderActivityTab();
+      } else {
+        activityUnread++;
+        activityBadge.textContent = String(activityUnread);
+        activityBadge.removeAttribute('hidden');
+      }
+    },
   },
   status => {
     claudeChip.dataset['status'] = status;
     claudeChip.textContent = CHIP_LABEL[status];
     claudeChip.title = CHIP_TOOLTIP[status];
-    if (status === 'off') {
-      clearResults();
+    if (status === 'connected') {
+      activityTab.removeAttribute('hidden');
+    } else {
+      activityTab.setAttribute('hidden', '');
+      if (activeTab === 'activity') {
+        activeTab = 'docs';
+        document.querySelectorAll('.drawer-tab').forEach(t => t.classList.remove('active'));
+        document.querySelector('.drawer-tab[data-tab="docs"]')?.classList.add('active');
+      }
+      if (status === 'off') clearResults();
     }
   },
   // optional URL override — used by E2E tests to point at a test bridge port
@@ -888,7 +907,13 @@ claudeChip.title = CHIP_TOOLTIP.off;
 if (loadPref()) mcp.enable();
 
 // ── drawer ────────────────────────────────────────────────────────────────────
-let activeTab: 'docs' | 'memories' | 'project' | 'trash' | 'snapshots' = 'docs';
+let activeTab: 'docs' | 'memories' | 'project' | 'trash' | 'snapshots' | 'activity' = 'docs';
+
+const activityTab   = document.getElementById('activity-tab')!;
+const activityBadge = document.getElementById('activity-badge')!;
+
+const activityLog: ActivityEvent[] = [];
+let activityUnread = 0;
 let activeProjectSubTab = 'plan';
 
 function formatBytes(b: number): string {
@@ -926,7 +951,49 @@ async function refreshDrawer() {
   else if (activeTab === 'memories') renderMemoriesTab();
   else if (activeTab === 'trash') renderTrashTab();
   else if (activeTab === 'snapshots') renderSnapshotsTab();
+  else if (activeTab === 'activity') renderActivityTab();
   else renderProjectTab();
+}
+
+const TOOL_ICON: Record<string, string> = {
+  search_documents: '🔍', list_documents: '📋', read_page: '📄', ingest_document: '📥',
+  store_memory: '💾', search_memory: '🔍', list_memories: '📋', delete_memory: '🗑',
+  update_memory: '✏️', get_memory_history: '📜', get_memory_summary: '📊',
+  relate_memories: '🔗', get_related_memories: '🔗',
+  list_projects: '📁', set_project: '📁', get_project_context: '📁',
+  update_current_work: '✏️', add_plan_item: '➕', complete_plan_item: '✅',
+};
+
+function formatTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+function renderActivityTab() {
+  activityUnread = 0;
+  activityBadge.setAttribute('hidden', '');
+  if (activityLog.length === 0) {
+    drawerBody.innerHTML = '<p class="drawer-empty">No agent activity yet this session.</p>';
+    return;
+  }
+  drawerBody.innerHTML = '';
+  for (const ev of activityLog) {
+    const item = document.createElement('div');
+    item.className = 'activity-item';
+    const icon = TOOL_ICON[ev.tool] ?? '⚙️';
+    item.innerHTML = `
+      <div class="activity-row">
+        <span class="activity-tool">${icon} ${ev.tool}</span>
+        <span class="activity-time">${formatTime(ev.timestamp)}</span>
+      </div>
+      <div class="activity-summary">${ev.summary ? escHtml(ev.summary) : ''}</div>
+      <div class="activity-agent">${escHtml(ev.agent)}</div>
+    `;
+    drawerBody.appendChild(item);
+  }
+}
+
+function escHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function renderDocsTab() {

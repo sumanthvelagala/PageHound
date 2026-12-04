@@ -20,6 +20,11 @@ function seed(page: Page): Seed {
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────────
+async function openOverflowTab(page: Page, action: 'trash' | 'snapshots') {
+  await page.click('#drawer-overflow-btn');
+  await page.click(`[data-action="${action}"]`);
+}
+
 async function uploadPDF(page: Page, filePath: string) {
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -74,7 +79,7 @@ async function injectMockEmbedder(page: Page) {
 async function newIndexedPage(browser: Browser): Promise<Page> {
   const page = await browser.newPage();
   await injectMockEmbedder(page);
-  await page.goto('http://localhost:5173');
+  await page.goto('http://localhost:5173/app');
   await uploadPDF(page, FIXTURE);
   await waitForIndexed(page);
   return page;
@@ -83,47 +88,48 @@ async function newIndexedPage(browser: Browser): Promise<Page> {
 // ── app shell ─────────────────────────────────────────────────────────────────
 test.describe('app shell', () => {
   test('page title is PageHound', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await expect(page).toHaveTitle(/PageHound/);
   });
 
   test('empty state is shown before any PDF is loaded', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await expect(page.locator('#empty-state')).toBeVisible();
   });
 
   test('search input and upload button are present', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await expect(page.locator('#search-input')).toBeVisible();
     await expect(page.locator('#upload-btn')).toBeVisible();
   });
 
-  test('about modal opens and closes', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('#about-btn').click({ force: true });
-    await expect(page.locator('#modal-backdrop')).not.toHaveAttribute('hidden');
-    await page.locator('#modal-close').click({ force: true });
-    await expect(page.locator('#modal-backdrop')).toHaveAttribute('hidden');
+  test.skip('about modal opens and closes', async ({ page }) => {
+    // #about-btn removed in landing-page refactor — keep test skeleton for future
+    await page.goto('/app');
   });
 
   test('library drawer opens and closes', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await page.click('#library-btn');
     await expect(page.locator('#drawer')).toBeVisible();
     await page.click('#drawer-close');
     await expect(page.locator('#drawer')).toBeHidden();
   });
 
-  test('drawer has all five tabs', async ({ page }) => {
-    await page.goto('/');
+  test('drawer has main tabs and overflow menu items', async ({ page }) => {
+    await page.goto('/app');
     await page.click('#library-btn');
-    for (const tab of ['Documents', 'Memories', 'Trash', 'Snapshots', 'Project']) {
+    for (const tab of ['Documents', 'Memory', 'Project']) {
       await expect(page.locator(`.drawer-tab:has-text("${tab}")`)).toBeVisible();
+    }
+    await page.click('#drawer-overflow-btn');
+    for (const item of ['Trash', 'Snapshots']) {
+      await expect(page.locator(`.overflow-item:has-text("${item}")`)).toBeVisible();
     }
   });
 
   test('claude chip is visible and off when bridge not connected', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     const chip = page.locator('#claude-chip');
     await expect(chip).toBeVisible();
     await expect(chip).toHaveAttribute('data-status', 'off');
@@ -133,25 +139,25 @@ test.describe('app shell', () => {
 // ── PDF ingestion ─────────────────────────────────────────────────────────────
 test.describe('PDF ingestion', () => {
   test('uploading a PDF removes the empty state', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await uploadPDF(page, FIXTURE);
     await expect(page.locator('#empty-state')).toBeHidden();
   });
 
   test('pdf count overlay appears after upload', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await uploadPDF(page, FIXTURE);
     await expect(page.locator('#pdf-count')).toBeVisible();
   });
 
   test('a column appears in the library', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await uploadPDF(page, FIXTURE);
     await expect(page.locator('.pdf-col')).toBeVisible();
   });
 
   test('PDF name shown in column footer', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await uploadPDF(page, FIXTURE);
     await expect(page.locator('.pdf-col-footer')).toContainText('sample.pdf');
   });
@@ -228,7 +234,7 @@ test.describe.serial('memories tab', () => {
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage();
     await injectMockEmbedder(page);
-    await page.goto('http://localhost:5173');
+    await page.goto('http://localhost:5173/app');
   });
 
   test.afterAll(async () => { await page?.close(); });
@@ -272,14 +278,14 @@ test.describe.serial('trash tab', () => {
   test.beforeAll(async ({ browser }) => {
     page = await browser.newPage();
     await injectMockEmbedder(page);
-    await page.goto('http://localhost:5173');
+    await page.goto('http://localhost:5173/app');
   });
 
   test.afterAll(async () => { await page?.close(); });
 
   test('trash tab shows empty state initially', async () => {
     await page.click('#library-btn');
-    await page.click('[data-tab="trash"]');
+    await openOverflowTab(page, 'trash');
     await expect(page.locator('.drawer-empty')).toContainText('Trash is empty');
     await page.click('#drawer-close');
   });
@@ -288,21 +294,21 @@ test.describe.serial('trash tab', () => {
     const id = await seed(page).memory('Transformers replaced RNNs');
     await seed(page).softDelete(id);
     await page.click('#library-btn');
-    await page.click('[data-tab="trash"]');
+    await openOverflowTab(page, 'trash');
     await expect(page.locator('.drawer-item-name').first()).toContainText('Transformers replaced RNNs');
     await page.click('#drawer-close');
   });
 
   test('trash item has a restore button', async () => {
     await page.click('#library-btn');
-    await page.click('[data-tab="trash"]');
+    await openOverflowTab(page, 'trash');
     await expect(page.locator('.drawer-item-restore').first()).toBeVisible();
     await page.click('#drawer-close');
   });
 
   test('restore button moves memory back to memories tab', async () => {
     await page.click('#library-btn');
-    await page.click('[data-tab="trash"]');
+    await openOverflowTab(page, 'trash');
     await page.locator('.drawer-item-restore').first().click();
     // trash should be empty now
     await expect(page.locator('.drawer-empty')).toContainText('Trash is empty');
@@ -317,9 +323,9 @@ test.describe.serial('trash tab', () => {
 test.describe('snapshots tab', () => {
   test('snapshots tab shows empty state when no snapshots exist', async ({ page }) => {
     await injectMockEmbedder(page);
-    await page.goto('/');
+    await page.goto('/app');
     await page.click('#library-btn');
-    await page.click('[data-tab="snapshots"]');
+    await openOverflowTab(page, 'snapshots');
     await expect(page.locator('.drawer-empty')).toContainText('No snapshots yet');
     await page.click('#drawer-close');
   });
@@ -328,7 +334,7 @@ test.describe('snapshots tab', () => {
 // ── project tab ───────────────────────────────────────────────────────────────
 test.describe('project tab', () => {
   test('project tab shows no-project state when none selected', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await page.click('#library-btn');
     await page.click('[data-tab="project"]');
     await expect(page.locator('.drawer-empty')).toContainText('No project selected');
@@ -340,12 +346,12 @@ test.describe('project tab', () => {
 test.describe('snapshots with data', () => {
   test('soft-deleting a memory creates an auto-snapshot visible in the tab', async ({ page }) => {
     await injectMockEmbedder(page);
-    await page.goto('/');
+    await page.goto('/app');
     // soft-delete auto-creates a "before-delete" snapshot via dbSoftDeleteMemory
     const id = await seed(page).memory('Snapshot trigger memory');
     await seed(page).softDelete(id);
     await page.click('#library-btn');
-    await page.click('[data-tab="snapshots"]');
+    await openOverflowTab(page, 'snapshots');
     // snapshot should appear — not the empty-state message
     await expect(page.locator('.snap-label').first()).toBeVisible();
     await page.click('#drawer-close');
@@ -353,11 +359,11 @@ test.describe('snapshots with data', () => {
 
   test('snapshot item shows a download button', async ({ page }) => {
     await injectMockEmbedder(page);
-    await page.goto('/');
+    await page.goto('/app');
     const id = await seed(page).memory('Another snapshot trigger');
     await seed(page).softDelete(id);
     await page.click('#library-btn');
-    await page.click('[data-tab="snapshots"]');
+    await openOverflowTab(page, 'snapshots');
     await expect(page.locator('.snap-download').first()).toBeVisible();
     await page.click('#drawer-close');
   });
@@ -372,7 +378,7 @@ test.describe('project tab with active project', () => {
     await page.addInitScript(() => {
       localStorage.setItem('pagehound:project', 'e2e-test-proj');
     });
-    await page.goto('http://localhost:5173');
+    await page.goto('http://localhost:5173/app');
     await page.click('#library-btn');
     await page.click('[data-tab="project"]');
     // project-overview-card renders the project id
@@ -387,7 +393,7 @@ test.describe('project tab with active project', () => {
     await page.addInitScript(() => {
       localStorage.setItem('pagehound:project', 'e2e-test-proj');
     });
-    await page.goto('http://localhost:5173');
+    await page.goto('http://localhost:5173/app');
     await page.click('#library-btn');
     await page.click('[data-tab="project"]');
     await expect(page.locator('.project-subtabs')).toBeVisible();
@@ -402,7 +408,7 @@ test.describe('project tab with active project', () => {
 // ── additional flows ──────────────────────────────────────────────────────────
 test.describe('additional flows', () => {
   test('searching without a PDF shows add-a-PDF hint', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await page.fill('#search-input', 'attention mechanism');
     await page.click('#ask-btn');
     await expect(page.locator('#search-hint')).toContainText('Add a PDF first');
@@ -410,7 +416,7 @@ test.describe('additional flows', () => {
 
   test('removing a PDF from the drawer restores the empty state', async ({ page }) => {
     await injectMockEmbedder(page);
-    await page.goto('/');
+    await page.goto('/app');
     await uploadPDF(page, FIXTURE);
     // wait until the PDF is fully indexed so it appears in the drawer docs list
     await waitForIndexed(page);
@@ -422,7 +428,7 @@ test.describe('additional flows', () => {
 
   test('trash badge shows count after a memory is deleted', async ({ page }) => {
     await injectMockEmbedder(page);
-    await page.goto('/');
+    await page.goto('/app');
     const id = await seed(page).memory('Important fact to delete');
     await seed(page).softDelete(id);
     await page.click('#library-btn');

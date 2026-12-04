@@ -5,6 +5,14 @@
  *
  * Opt-in: nothing connects until the user clicks the header chip.
  */
+export interface ActivityEvent {
+  type: 'activity';
+  tool: string;
+  summary: string;
+  agent: string;
+  timestamp: number;
+}
+
 export interface BridgeHandlers {
   search(query: string, k: number): Promise<unknown>;
   list(): unknown;
@@ -24,6 +32,7 @@ export interface BridgeHandlers {
   updateCurrentWork(projectId: string, text: string, agent: string): Promise<unknown>;
   addPlanItem(projectId: string, text: string, agent: string): Promise<unknown>;
   completePlanItem(id: string): Promise<unknown>;
+  onActivity?(event: ActivityEvent): void;
 }
 
 export type BridgeStatus = 'off' | 'connecting' | 'connected';
@@ -157,8 +166,12 @@ export function createMcpBridge(handlers: BridgeHandlers, onStatus: (s: BridgeSt
     };
 
     socket.onmessage = async ev => {
-      let msg: { id?: string; tool?: string; args?: Record<string, unknown>; agent?: string };
+      let msg: { id?: string; type?: string; tool?: string; args?: Record<string, unknown>; agent?: string; summary?: string; timestamp?: number };
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
+      if (msg.type === 'activity') {
+        handlers.onActivity?.({ type: 'activity', tool: msg.tool ?? '', summary: msg.summary ?? '', agent: msg.agent ?? 'agent', timestamp: msg.timestamp ?? Date.now() });
+        return;
+      }
       if (msg.id === undefined || !msg.tool) return;
       try {
         const result = await dispatch(msg.tool, msg.args ?? {}, msg.agent ?? 'agent');
