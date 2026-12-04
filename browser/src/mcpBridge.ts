@@ -38,7 +38,7 @@ export interface BridgeHandlers {
 export type BridgeStatus = 'off' | 'connecting' | 'connected';
 
 const DEFAULT_URL = 'ws://127.0.0.1:9334';
-const PREF_KEY = 'pdf-search:claude-bridge';
+const PREF_KEY = 'pagehound:claude-bridge';
 const APP_VERSION = '0.1.0';
 
 export function loadPref(): boolean {
@@ -161,7 +161,7 @@ export function createMcpBridge(handlers: BridgeHandlers, onStatus: (s: BridgeSt
 
     socket.onopen = () => {
       retryMs = 1000;
-      socket.send(JSON.stringify({ type: 'hello', app: 'pdf-search', version: APP_VERSION }));
+      socket.send(JSON.stringify({ type: 'hello', app: 'pagehound', version: APP_VERSION }));
       onStatus('connected');
     };
 

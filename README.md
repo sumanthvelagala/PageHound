@@ -4,7 +4,7 @@
 
 A local knowledge base for coding agents — persistent memory, searchable PDFs, typed project context. Works with Claude Code, Codex, Cursor, or any MCP client. Everything stays on your machine.
 
-**Live browser app:** https://pagehound.dev · **MCP bridge:** `npm i -g @sumanthvelagala/pdf-search-bridge` *(coming soon)*
+**Live browser app:** https://pagehound.dev · **MCP bridge:** `npm i -g pagehound`
 
 ---
 
@@ -21,13 +21,10 @@ PageHound solves this with explicit, searchable, persistent memory that agents w
 ## Quick start
 
 ```bash
-# 1. Install the bridge
-cd bridge && npm install
+# 1. Register with Claude Code (once)
+claude mcp add pagehound -- npx pagehound
 
-# 2. Register with Claude Code (once)
-claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
-
-# 3. That's it. Run claude — bridge starts automatically.
+# 2. That's it. Run claude — bridge starts automatically.
 #    Data is stored at ~/.pagehound/ — no browser required.
 ```
 
@@ -157,17 +154,14 @@ cd browser && npm install && npm run dev   # http://localhost:5173
 ### Bridge (for agents)
 
 ```bash
-cd bridge && npm install
-
 # Claude Code
-claude mcp add pdf-search -- node /path/to/bridge/src/cli.mjs
+claude mcp add pagehound -- npx pagehound
 
-# Codex
-# add to ~/.codex/config.yaml:
+# Codex — add to ~/.codex/config.yaml:
 #   mcp_servers:
 #     pagehound:
-#       command: node
-#       args: ["/path/to/bridge/src/cli.mjs"]
+#       command: npx
+#       args: ["pagehound"]
 ```
 
 **Data dir:** `~/.pagehound/` by default. Override with `PDF_SEARCH_DATA_DIR=/your/path`.

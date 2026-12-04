@@ -1,5 +1,5 @@
 {
-  "name": "@sumanthvelagala/pdf-search-bridge",
+  "name": "pagehound",
   "version": "0.2.0",
   "description": "Local knowledge base MCP bridge for coding agents — PDF search + project memory, fully offline.",
   "type": "module",

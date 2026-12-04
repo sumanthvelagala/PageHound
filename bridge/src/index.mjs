@@ -475,7 +475,7 @@ export function createBridge({
   claudeMdDir = process.cwd(),
   input = process.stdin,
   output = process.stdout,
-  log = (...a) => console.error('[pdf-search-bridge]', ...a),
+  log = (...a) => console.error('[pagehound]', ...a),
   /** Optional standalone handler: async (tool, args, agent) => result.
    *  Used when no browser tab is connected. If null, missing-tab returns an error. */
   localHandlers = null,
@@ -610,7 +610,7 @@ export function createBridge({
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
           capabilities: { tools: {} },
-          serverInfo: { name: 'pdf-search-bridge', version: VERSION },
+          serverInfo: { name: 'pagehound', version: VERSION },
         });
       case 'ping':       return isRequest && reply(id, {});
       case 'tools/list': return reply(id, { tools: TOOLS });
