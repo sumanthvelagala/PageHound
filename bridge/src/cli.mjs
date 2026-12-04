@@ -24,18 +24,21 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 }
 
 // If the port is already in use, only kill it if it's our own stale bridge.
-try {
-  const pid = execSync(`lsof -ti :${port}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-  if (pid) {
-    const cmd = execSync(`ps -p ${pid} -o args=`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
-    if (cmd.includes('cli.mjs')) {
-      process.kill(Number(pid), 'SIGTERM');
-    } else {
-      log(`port ${port} is in use by another process (pid ${pid}). Use --port to pick a different port.`);
-      process.exit(1);
+// lsof/ps are POSIX-only; skip this check on Windows (bridge will fail to listen and log a clear error).
+if (process.platform !== 'win32') {
+  try {
+    const pid = execSync(`lsof -ti :${port}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    if (pid) {
+      const cmd = execSync(`ps -p ${pid} -o args=`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+      if (cmd.includes('cli.mjs')) {
+        process.kill(Number(pid), 'SIGTERM');
+      } else {
+        log(`port ${port} is in use by another process (pid ${pid}). Use --port to pick a different port.`);
+        process.exit(1);
+      }
     }
-  }
-} catch { /* port is free */ }
+  } catch { /* port is free */ }
+}
 
 // Standalone data dir: $PDF_SEARCH_DATA_DIR or ~/.pagehound/
 const dataDir = process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
