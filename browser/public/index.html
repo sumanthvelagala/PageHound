@@ -625,8 +625,8 @@
 <section id="for-agents">
   <div class="inner">
     <div class="section-label">For AI agents</div>
-    <h2>Drop your docs. Your agent<br>searches them while it codes.</h2>
-    <p class="section-desc" style="margin-bottom:0">Drop API docs, specs, RFCs, or papers into the app. Register the bridge once. Claude Code and Codex call <code style="font-size:14px;background:var(--surface2);padding:2px 7px;border-radius:5px">search_documents()</code> mid-task and get back exact passages — grounded in <em>your</em> files.</p>
+    <h2>Give your agent a<br>persistent knowledge base.</h2>
+    <p class="section-desc" style="margin-bottom:0">Point your agent at any PDF. It indexes it once into <code style="font-size:14px;background:var(--surface2);padding:2px 7px;border-radius:5px">~/.pagehound/</code> and searches it across every session — no browser tab required. Register the bridge once and forget about it.</p>
 
     <div class="mcp-grid">
       <div>
@@ -670,20 +670,17 @@
       </div>
       <div>
         <div class="code-block">
-          <div><span class="code-comment"># 1. Clone &amp; register once</span></div>
-          <div><span class="code-cmd">git clone</span> <span class="code-str">https://github.com/…/pagehound</span></div>
-          <div><span class="code-cmd">claude mcp add</span> pdf-search \</div>
-          <div>  <span class="code-muted">--</span> node bridge/src/cli.mjs</div>
+          <div><span class="code-comment"># 1. Install &amp; register once</span></div>
+          <div><span class="code-cmd">claude mcp add</span> pagehound \</div>
+          <div>  <span class="code-muted">--</span> npx pagehound</div>
           <div>&nbsp;</div>
-          <div><span class="code-comment"># 2. Drop your docs in the app</span></div>
-          <div><span class="code-str">pagehound.dev/app</span></div>
-          <div><span class="code-muted">→ drag stripe-api-docs.pdf onto the app</span></div>
+          <div><span class="code-comment"># 2. Agent indexes your docs directly</span></div>
+          <div><span class="code-cmd">ingest_document</span><span class="code-muted">("/docs/stripe-api.pdf")</span></div>
+          <div><span class="code-comment"># ↳ stored in ~/.pagehound/ — no tab needed</span></div>
           <div>&nbsp;</div>
-          <div><span class="code-comment"># 3. Your agent now has a knowledge base</span></div>
-          <div><span class="code-cmd">search_documents</span><span class="code-muted">("webhook signature verification")</span></div>
-          <div><span class="code-comment"># ↳ returns exact passage + page number</span></div>
-          <div>&nbsp;</div>
-          <div><span class="code-cmd">store_memory</span><span class="code-muted">("Use Stripe webhooks not polling")</span></div>
+          <div><span class="code-comment"># 3. Search + memory across every session</span></div>
+          <div><span class="code-cmd">search_documents</span><span class="code-muted">("webhook signature")</span></div>
+          <div><span class="code-cmd">store_memory</span><span class="code-muted">("Use webhooks not polling")</span></div>
           <div><span class="code-cmd">get_project_context</span><span class="code-muted">("my-app")</span></div>
         </div>
       </div>
