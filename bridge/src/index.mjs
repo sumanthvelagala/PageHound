@@ -81,7 +81,7 @@ export const TOOLS = [
   {
     name: 'search_documents',
     description:
-      'Semantic + keyword search over the PDFs the user has loaded in the PageHound browser tab. ' +
+      'Semantic + keyword search over the user\'s indexed PDFs. ' +
       'Returns the most relevant verbatim passages with file name and page number.',
     inputSchema: {
       type: 'object',
@@ -94,12 +94,12 @@ export const TOOLS = [
   },
   {
     name: 'list_documents',
-    description: 'List the PDFs currently loaded and indexed in the browser tab, with page and passage counts.',
+    description: 'List all indexed PDFs with page and passage counts.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'read_page',
-    description: 'Return the indexed text of one page of a loaded PDF (use after search_documents to see more context).',
+    description: 'Return the full text of one page from an indexed PDF (use after search_documents to read more context).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -230,7 +230,7 @@ export const TOOLS = [
     description:
       'Set the active project. Call at session start when working on a known project.\n\n' +
       'Effect: all subsequent store_memory calls are tagged with this project. ' +
-      'Auto-writes a CLAUDE.md block with compact project context (read for free on next session). ' +
+      'Auto-writes a compact project context block (read for free on next session). ' +
       'Creates project if it does not exist. Pass empty id to clear.',
     inputSchema: {
       type: 'object',
@@ -312,7 +312,7 @@ export const TOOLS = [
     description:
       'Replace the "current work" entry for the project — always exactly one, auto-retires the previous. ' +
       'Call when switching tasks, starting a subtask, or at session end to record where you left off. ' +
-      'Also rewrites the CLAUDE.md block.',
+      'Also rewrites the project context block.',
     inputSchema: {
       type: 'object',
       properties: {
