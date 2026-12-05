@@ -2,7 +2,7 @@
 
 **AI agents forget everything between sessions. PageHound fixes that.**
 
-A local knowledge base for coding agents — persistent memory, searchable PDFs, typed project context. Works with Claude Code, Codex, Cursor, or any MCP client. Everything stays on your machine.
+A local knowledge base for coding agents — persistent memory, searchable PDFs, typed project context. Works with Claude Code, Codex, and any MCP client. Everything stays on your machine.
 
 **Live browser app:** https://pagehound.dev · **MCP bridge:** `npm i -g pagehound`
 
@@ -205,7 +205,7 @@ ingest_document("/path/to/stripe-api.pdf")   ← indexes into ~/.pagehound/
 search_documents("webhook verification")     ← works across all future sessions
 ```
 
-**Data dir:** `~/.pagehound/` by default. Override with `PDF_SEARCH_DATA_DIR=/your/path`.
+**Data dir:** `~/.pagehound/` by default. Override with `PAGEHOUND_DATA_DIR=/your/path` (or legacy `PDF_SEARCH_DATA_DIR`).
 
 **Ports:** Bridge listens on `ws://127.0.0.1:9334`. Override with `--port 9335`.
 
@@ -239,7 +239,9 @@ read_page("api-spec.pdf", 8)   → when snippet says "see page 8 for full schema
 
 ---
 
-## 19 MCP tools
+## 20 MCP tools
+
+All 20 tools are exposed upfront via MCP `tools/list`. The agent sees every tool name and description immediately — the tier system is lazy-loading encoded in the tool descriptions themselves, not a capability gate.
 
 ### Documents
 | Tool | What it does |
@@ -248,6 +250,7 @@ read_page("api-spec.pdf", 8)   → when snippet says "see page 8 for full schema
 | `search_documents(query, k?)` | Hybrid semantic + keyword search, returns ranked passages |
 | `list_documents()` | List indexed PDFs with page and passage counts |
 | `read_page(file, page)` | Full text of one page — use after search to get more context |
+| `remove_document(name)` | Remove an indexed PDF and all its chunks |
 
 ### Memory
 | Tool | What it does |
@@ -313,7 +316,7 @@ Mode 3 — Bridge + tab
 ### bridge/src/
 | File | Purpose |
 |---|---|
-| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio), all 19 tool definitions, CLAUDE.md write, `localHandlers` fallback |
+| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio), all 20 tool definitions, CLAUDE.md write, `localHandlers` fallback |
 | `cli.mjs` | Entry point — `--port`, `--origin`, `PDF_SEARCH_DATA_DIR` |
 | `ws.mjs` | Zero-dependency RFC 6455 WebSocket server |
 | `nodeHandlers.mjs` | Standalone dispatcher — all 19 tools, in-memory embedding + BM25 caches |
@@ -334,14 +337,14 @@ Mode 3 — Bridge + tab
 ### bridge/test/ and browser/tests/
 | File | Purpose |
 |---|---|
-| `bridge/test/bridge.test.mjs` | 33 integration tests — relay, all 19 tools, security, error handling |
+| `bridge/test/bridge.test.mjs` | 33 integration tests — relay, all 20 tools, security, error handling |
 | `browser/tests/app.spec.ts` | 41 Playwright E2E tests — PDF upload, search, drawer, memories, snapshots |
 | `browser/tests/bridge.spec.ts` | 6 Playwright E2E tests — full MCP bridge round-trip |
 
 ### Evals (browser/)
 | File | Purpose |
 |---|---|
-| `tooleval.ts` | Codex tool-use eval — 22 scenarios, 38/38 checks across all 19 tools |
+| `tooleval.ts` | Codex tool-use eval — 22 scenarios, 38/38 checks across all 20 tools |
 | `standaloneEval.ts` | Standalone E2E — real bridge + real PDF, cross-session recall |
 | `abeval.ts` | A/B: Codex with vs without PageHound memory on real project tasks |
 | `compactioneval.ts` | Context compaction recovery — 20% → 100% with PageHound (Codex) |
