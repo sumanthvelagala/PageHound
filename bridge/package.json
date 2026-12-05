@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "homepage": "https://pagehound.dev",
-  "repository": { "type": "git", "url": "https://github.com/sumanthvelagala/RAG-browser.git" },
+  "repository": { "type": "git", "url": "https://github.com/sumanthvelagala/PageHound.git" },
   "keywords": ["mcp", "rag", "pdf", "memory", "agent", "claude", "codex", "gemini", "cursor", "windsurf", "copilot", "openai", "llm", "pagehound", "knowledge-base", "local-ai", "offline"],
   "bin": { "pagehound": "src/cli.mjs" },
   "main": "src/index.mjs",
