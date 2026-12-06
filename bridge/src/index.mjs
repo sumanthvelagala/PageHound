@@ -15,7 +15,7 @@
  */
 import http from 'node:http';
 import readline from 'node:readline';
-import { createReadStream, readFileSync, writeFileSync, statSync } from 'node:fs';
+import { appendFileSync, createReadStream, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { extname, join, resolve as resolvePath } from 'node:path';
 import { attachWebSocketServer } from './ws.mjs';
 
@@ -433,9 +433,8 @@ function validateArgs(tool, args) {
   return null;
 }
 
-/** Write (or replace) the PageHound block in CLAUDE.md at `dir`. */
-function writeClaudeMdBlock(block, dir) {
-  const filePath    = join(dir, 'CLAUDE.md');
+/** Write (or replace) the PageHound block in a config file at `dir`. */
+function writeConfigBlock(block, filePath) {
   const startMarker = '<!-- PageHound:start -->';
   const endMarker   = '<!-- PageHound:end -->';
   const full        = `${startMarker}\n${block.trimEnd()}\n${endMarker}`;
@@ -447,15 +446,18 @@ function writeClaudeMdBlock(block, dir) {
   const ei = existing.indexOf(endMarker);
 
   if (si !== -1 && ei !== -1) {
-    // Replace the existing block in-place
     writeFileSync(filePath, existing.slice(0, si) + full + existing.slice(ei + endMarker.length), 'utf8');
   } else if (existing.trim()) {
-    // Append after existing content
     writeFileSync(filePath, existing.trimEnd() + '\n\n' + full + '\n', 'utf8');
   } else {
-    // New file
     writeFileSync(filePath, full + '\n', 'utf8');
   }
+}
+
+/** Write (or replace) the PageHound block in CLAUDE.md and AGENTS.md at `dir`. */
+function writeClaudeMdBlock(block, dir) {
+  writeConfigBlock(block, join(dir, 'CLAUDE.md'));
+  writeConfigBlock(block, join(dir, 'AGENTS.md'));
 }
 
 function summarise(tool, args) {
@@ -499,6 +501,8 @@ export function createBridge({
   /** Optional standalone handler: async (tool, args, agent) => result.
    *  Used when no browser tab is connected. If null, missing-tab returns an error. */
   localHandlers = null,
+  /** Optional path to append one JSON line per tool call (for evals). */
+  toolCallLog = null,
 } = {}) {
   let tab = null;            // active Connection
   let tabInfo = null;        // from "hello"
@@ -603,6 +607,10 @@ export function createBridge({
     if (!TOOLS.some(t => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}`);
     const bad = validateArgs(name, params.arguments);
     if (bad) return reply(id, { isError: true, content: [{ type: 'text', text: `Invalid arguments: ${bad}` }] });
+    if (toolCallLog) {
+      try { appendFileSync(toolCallLog, JSON.stringify({ ts: new Date().toISOString(), agent: agentName, tool: name, args: params.arguments }) + '\n'); }
+      catch { /* ignore log errors */ }
+    }
     try {
       const result = await callTab(name, params.arguments);
       // Write CLAUDE.md after set_project / update_current_work if the browser included a block

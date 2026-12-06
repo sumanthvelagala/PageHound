@@ -38,6 +38,8 @@ htmlcov/
 # ── Browser / Node ───────────────────────────────────────────────────────────
 browser/node_modules/
 browser/dist/
+browser/memdev-results/
+browser/memdev-repos/
 browser/.playwright-cache/
 browser/test-results/
 bridge/node_modules/

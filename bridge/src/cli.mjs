@@ -7,14 +7,16 @@ import { createHandlers }           from './nodeHandlers.mjs';
 
 const args  = process.argv.slice(2);
 let port    = Number(process.env.PAGEHOUND_PORT) || Number(process.env.PDF_SEARCH_PORT) || DEFAULT_PORT;
+let toolCallLog = null;
 const extra = (process.env.PAGEHOUND_ORIGINS ?? process.env.PDF_SEARCH_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
 const log   = (...a) => console.error('[pagehound]', ...a);
 
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--port') port = Number(args[++i]);
   else if (args[i] === '--origin') extra.push(args[++i]);
+  else if (args[i] === '--log-file') toolCallLog = args[++i];
   else if (args[i] === '--help') {
-    console.error('Usage: pagehound [--port 9334] [--origin https://your-site.example]');
+    console.error('Usage: pagehound [--port 9334] [--origin https://your-site.example] [--log-file /path/to/tool-calls.jsonl]');
     process.exit(0);
   }
 }
@@ -53,6 +55,7 @@ const bridge = createBridge({
   origins: [...DEFAULT_ORIGINS, ...extra],
   localHandlers,
   log,
+  toolCallLog,
 });
 
 await bridge.ready;
