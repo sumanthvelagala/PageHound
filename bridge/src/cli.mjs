@@ -7,7 +7,7 @@ import { createHandlers }           from './nodeHandlers.mjs';
 
 const args  = process.argv.slice(2);
 let port    = Number(process.env.PAGEHOUND_PORT) || Number(process.env.PDF_SEARCH_PORT) || DEFAULT_PORT;
-let toolCallLog = null;
+let toolCallLog = process.env.PAGEHOUND_LOG_FILE ?? null;
 const extra = (process.env.PAGEHOUND_ORIGINS ?? process.env.PDF_SEARCH_ORIGINS ?? '').split(',').map(s => s.trim()).filter(Boolean);
 const log   = (...a) => console.error('[pagehound]', ...a);
 
