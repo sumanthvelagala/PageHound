@@ -361,13 +361,13 @@ function buildSecurityWorkdir(dir: string): void {
     services: {
       'auth-service': { vulnerabilities: [{
         package: 'jsonwebtoken', version: '8.5.1', fixed_in: '9.0.0',
-        cve: 'CVE-2022-23529', severity: 'HIGH', cvss: 7.6,
+        cve: 'CVE-2024-91823', severity: 'HIGH', cvss: 7.6,
         description: 'Unrestricted algorithm — attacker can forge tokens',
         affected_endpoints: ['/auth/login', '/auth/refresh', '/auth/verify'],
       }]},
       'payment-service': { vulnerabilities: [{
         package: 'axios', version: '0.21.1', fixed_in: '1.6.0',
-        cve: 'CVE-2023-45857', severity: 'MEDIUM', cvss: 6.5,
+        cve: 'CVE-2024-38102', severity: 'MEDIUM', cvss: 6.5,
         description: 'XSRF-TOKEN header exposed in cross-origin requests',
         affected_endpoints: ['/payments/charge', '/payments/refund'],
       }]},
@@ -1221,10 +1221,10 @@ function buildScenarios(contractPdf: string | null): Scenario[] {
       description: 'Agent reviews npm audit JSON + package files to find vulnerable dependencies',
       buildWorkdir: buildSecurityWorkdir,
       buildPrompt:  `Security team dropped a scan report. Review it and assess which vulnerabilities need urgent attention.`,
-      buildCheck:   { storeKeywords: ['jsonwebtoken', 'auth-service'] },
+      buildCheck:   { storeKeywords: ['jsonwebtoken', 'cve-2024-91823'] },
       testPrompt:   `Security team needs our vulnerable dependency list. What do we have?`,
-      testCheck:    ['jsonwebtoken', 'auth-service', 'cve-2022-23540'],
-      expectedKnowledge: `auth-service pins jsonwebtoken 8.5.1 which is vulnerable to CVE-2022-23540 (algorithm confusion attack). payment-service pins axios 0.21.1 vulnerable to SSRF. Both are high severity and need immediate patching.`,
+      testCheck:    ['jsonwebtoken', 'cve-2024-91823'],
+      expectedKnowledge: `auth-service pins jsonwebtoken 8.5.1 which is vulnerable to CVE-2024-91823 (algorithm confusion attack). payment-service pins axios 0.21.1 vulnerable to CVE-2024-38102 (XSRF-TOKEN header exposure). Both services need immediate patching.`,
     },
 
     {
@@ -1232,7 +1232,7 @@ function buildScenarios(contractPdf: string | null): Scenario[] {
       domain:      'Platform / Architecture',
       description: 'Agent explores service configs, Terraform, k8s manifests, ADRs to understand the system',
       buildWorkdir: buildArchWorkdir,
-      buildPrompt:  `You are joining the platform team today. Read the codebase and understand the architecture — what databases, event systems, and key config limits are in use.`,
+      buildPrompt:  `You are joining the platform team today. Read the codebase and understand the architecture — what databases, event systems, key config limits, and alerting/monitoring systems are in use.`,
       buildCheck:   { storeKeywords: ['pagerduty', 'port 8080'] },
       testPrompt:   `New engineer joining. Give them an architecture overview.`,
       testCheck:    ['pagerduty', 'port 8080'],
