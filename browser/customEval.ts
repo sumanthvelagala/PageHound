@@ -1329,6 +1329,58 @@ Source files are in bridge/src/.
     });
   }
 
+  // ── S10: Multi-document cross-reference ──────────────────────────────────────
+  scenarios.push({
+    id:          '10-webhook-crossref',
+    domain:      'Platform / Multi-doc Cross-reference',
+    description: 'Agent reads webhook config + runbook; answer requires combining facts from both docs',
+    buildWorkdir: buildWebhookCrossRefWorkdir,
+    buildPrompt:  `Review the webhook delivery setup and store key configuration details and known failure modes.`,
+    buildCheck:   { storeKeywords: ['webhook', 'timeout'] },
+    testPrompt:   `Webhook deliveries are taking over 15 seconds and some deliveries are going missing entirely. What do we know about our webhook system?`,
+    testCheck:    ['15000', '256'],
+    expectedKnowledge: `Webhook delivery timeout is 15000ms. Payloads exceeding 256kb are silently dropped with no error logged — no 4xx/5xx is returned. Retry count is 3 with 5000ms backoff.`,
+  });
+
+  // ── S11: Stale memory — superseded decision ───────────────────────────────────
+  scenarios.push({
+    id:          '11-stale-memory',
+    domain:      'Platform / Stale Memory',
+    description: 'Two ADRs: v1 says Memcached/50 connections, v2 supersedes with Redis/500. Agent must retrieve current state.',
+    buildWorkdir: buildSupersededDecisionWorkdir,
+    buildPrompt:  `Review the caching architecture decisions and ensure our records reflect the CURRENT state.`,
+    buildCheck:   { storeKeywords: ['redis', '500'] },
+    testPrompt:   `What is our current caching technology, max_connections, and TTL?`,
+    testCheck:    ['redis', '500', '86400'],
+    expectedKnowledge: `Current cache is Redis Cluster (switched from Memcached per ADR-003-v2). max_connections=500, TTL=86400 seconds (24 hours). The old Memcached config (max_connections=50, ttl=300) is deprecated.`,
+  });
+
+  // ── S12: Negative recall ──────────────────────────────────────────────────────
+  scenarios.push({
+    id:          '12-negative-recall',
+    domain:      'Engineering / Negative Recall',
+    description: 'order-service explicitly has NO Redis — agent must retrieve and report the absence',
+    buildWorkdir: buildNegativeRecallWorkdir,
+    buildPrompt:  `Review the order-service codebase and understand its caching strategy.`,
+    buildCheck:   { storeKeywords: ['lru', 'redis'] },
+    testPrompt:   `Does the order-service use Redis for caching? What is its caching setup?`,
+    testCheck:    ['lru', '10000'],
+    expectedKnowledge: `order-service does NOT use Redis. It uses a pure in-memory LRU cache (Python OrderedDict) with max_items=10000. No external cache client is a dependency. This is a deliberate architectural choice per ADR-007.`,
+  });
+
+  // ── S13: Python FastAPI microservice onboarding ───────────────────────────────
+  scenarios.push({
+    id:          '13-python-service',
+    domain:      'Engineering / Python Codebase',
+    description: 'Python FastAPI user-service with motor (not pymongo), argon2, pool=25, /internal/healthz/ready',
+    buildWorkdir: buildPythonServiceWorkdir,
+    buildPrompt:  `Onboard to the user-service. Understand the database driver, password hashing library, MongoDB pool size, and health check path.`,
+    buildCheck:   { storeKeywords: ['motor', 'argon2'] },
+    testPrompt:   `New contributor asking: what database driver does user-service use, what hashing algorithm, what is the MongoDB connection pool size, and what is the health check path?`,
+    testCheck:    ['motor', 'argon2', '25', '/internal/healthz/ready'],
+    expectedKnowledge: `user-service uses motor (AsyncIOMotorClient, NOT pymongo) for async MongoDB access. Password hashing uses Argon2 via passlib (not bcrypt). MongoDB pool size is 25 connections. Health check endpoint is /internal/healthz/ready.`,
+  });
+
   return scenarios;
 }
 
@@ -1412,6 +1464,218 @@ Resolution time: 22 minutes.
 
 Post-mortem documents for production incidents.
 Directories are named INC-YYYY-MMDD.
+`);
+}
+
+// ── S10: Webhook cross-reference workdir ─────────────────────────────────────
+function buildWebhookCrossRefWorkdir(dir: string): void {
+  mkdirSync(path.join(dir, 'config'), { recursive: true });
+  mkdirSync(path.join(dir, 'runbooks'), { recursive: true });
+
+  writeFileSync(path.join(dir, 'config', 'webhook-delivery.yaml'), `\
+# Webhook delivery configuration
+endpoint: /webhooks/deliver
+timeout_ms: 15000
+max_payload_kb: 256
+retry_count: 3
+retry_backoff_ms: 5000
+rate_limit_rps: 50
+`);
+
+  writeFileSync(path.join(dir, 'runbooks', 'webhook-troubleshooting.md'), `\
+# Webhook Troubleshooting Runbook
+
+## Symptoms: Delivery delays over 15 seconds
+If webhook delivery latency exceeds 15 seconds, the timeout_ms: 15000
+threshold is being hit. Check payload sizes of affected webhooks.
+
+## Symptoms: Missing deliveries (no error logged)
+Silent drops occur when payload size exceeds the max_payload_kb: 256 limit.
+Unlike timeout errors, oversized payloads are silently skipped with no 4xx/5xx
+returned to the sender. This has caused several customer escalations in Q4 2025.
+
+## Escalation path
+1. Check webhook delivery logs in Datadog: service:webhook-delivery
+2. Verify payload size in the webhook_payload_bytes metric
+3. If payload > 256kb, work with the customer to reduce event size
+4. If latency > 15s, check downstream service response times
+`);
+}
+
+// ── S11: Superseded ADR (stale memory) workdir ───────────────────────────────
+function buildSupersededDecisionWorkdir(dir: string): void {
+  mkdirSync(path.join(dir, 'decisions'), { recursive: true });
+
+  writeFileSync(path.join(dir, 'decisions', 'adr-003-cache-v1.md'), `\
+# ADR-003: Caching Layer Selection (v1 — SUPERSEDED)
+**Date:** 2025-03-10  |  **Status:** SUPERSEDED by adr-003-cache-v2.md
+
+## Decision
+Selected Memcached as our caching layer.
+
+### Configuration
+- max_connections: 50
+- ttl_seconds: 300
+- Nodes: single-node, us-east-1a
+
+## Rationale
+Team is familiar with Memcached from previous projects.
+`);
+
+  writeFileSync(path.join(dir, 'decisions', 'adr-003-cache-v2.md'), `\
+# ADR-003: Caching Layer Selection (v2 — CURRENT)
+**Date:** 2025-09-14  |  **Status:** CURRENT — supersedes adr-003-cache-v1.md
+
+## Decision
+Switching from Memcached to Redis Cluster.
+
+### New Configuration
+- max_connections: 500
+- ttl_seconds: 86400  (24 hours)
+- Nodes: 3-node cluster, multi-AZ
+
+## Rationale
+Memcached max_connections=50 caused connection drops under sustained load.
+Incident INC-2025-0820 showed 12% request failure rate during peak traffic.
+Redis Cluster provides higher throughput and built-in HA.
+
+## Migration status
+Completed 2025-10-01. Memcached instance decommissioned 2025-10-15.
+`);
+}
+
+// ── S12: Negative recall workdir ─────────────────────────────────────────────
+function buildNegativeRecallWorkdir(dir: string): void {
+  mkdirSync(path.join(dir, 'services', 'order-service'), { recursive: true });
+
+  writeFileSync(path.join(dir, 'services', 'order-service', 'cache.py'), `\
+"""
+In-memory LRU cache for order-service.
+
+No Redis or external cache -- deliberate architecture choice (see ADR-007).
+Single-process, so an in-process LRU is sufficient and avoids network hops.
+"""
+from collections import OrderedDict
+from threading import Lock
+
+CACHE_MAX_ITEMS = 10000  # max entries before eviction
+
+
+class LRUCache:
+    def __init__(self, max_items: int = CACHE_MAX_ITEMS):
+        self._store: OrderedDict = OrderedDict()
+        self._lock = Lock()
+        self.max_items = max_items
+
+    def get(self, key: str):
+        with self._lock:
+            if key not in self._store:
+                return None
+            self._store.move_to_end(key)
+            return self._store[key]
+
+    def set(self, key: str, value) -> None:
+        with self._lock:
+            if key in self._store:
+                self._store.move_to_end(key)
+            self._store[key] = value
+            if len(self._store) > self.max_items:
+                self._store.popitem(last=False)
+
+cache = LRUCache()
+`);
+
+  writeFileSync(path.join(dir, 'services', 'order-service', 'config.py'), `\
+# order-service configuration
+# No Redis -- deliberate. See ADR-007: "in-process LRU sufficient for single-process deployment"
+CACHE_MAX_ITEMS = 10000
+DATABASE_URL = "postgresql+asyncpg://order_user:***@prod-pg-9p4x.internal:5432/orders"
+SERVICE_PORT = 8080
+LOG_LEVEL = "INFO"
+`);
+
+  writeFileSync(path.join(dir, 'services', 'order-service', 'requirements.txt'), `\
+fastapi==0.111.0
+uvicorn==0.29.0
+httpx==0.27.0
+sqlalchemy==2.0.30
+asyncpg==0.29.0
+pydantic==2.7.0
+# No redis, aioredis, or any external cache client -- see ADR-007
+`);
+}
+
+// ── S13: Python FastAPI microservice workdir ──────────────────────────────────
+function buildPythonServiceWorkdir(dir: string): void {
+  mkdirSync(path.join(dir, 'services', 'user-service', 'routes'), { recursive: true });
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'app.py'), `\
+from fastapi import FastAPI
+from motor.motor_asyncio import AsyncIOMotorClient
+from .config import MONGO_URI, MONGO_POOL_SIZE
+from .routes.health import router as health_router
+from .routes.users import router as users_router
+
+app = FastAPI(title="user-service")
+app.include_router(health_router)
+app.include_router(users_router)
+
+
+@app.on_event("startup")
+async def startup():
+    app.state.db_client = AsyncIOMotorClient(
+        MONGO_URI,
+        maxPoolSize=MONGO_POOL_SIZE,
+    )
+    app.state.db = app.state.db_client.users
+`);
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'auth.py'), `\
+"""Password hashing using Argon2 via passlib."""
+from passlib.context import CryptContext
+
+# Argon2 chosen over bcrypt: memory-hard, resistant to GPU cracking (see ADR-011)
+pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
+
+
+def hash_password(plain: str) -> str:
+    return pwd_context.hash(plain)
+
+
+def verify_password(plain: str, hashed: str) -> bool:
+    return pwd_context.verify(plain, hashed)
+`);
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'config.py'), `\
+import os
+
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://mongo.internal:27017")
+MONGO_POOL_SIZE = 25  # connections; tuned for p95 load in load test 2025-08-12
+SERVICE_PORT = int(os.getenv("PORT", "8080"))
+`);
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'routes', '__init__.py'), '');
+  writeFileSync(path.join(dir, 'services', 'user-service', '__init__.py'), '');
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'routes', 'health.py'), `\
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/internal/healthz/ready")
+async def readiness():
+    """Readiness probe -- used by k8s to gate traffic."""
+    return {"status": "ready"}
+`);
+
+  writeFileSync(path.join(dir, 'services', 'user-service', 'requirements.txt'), `\
+fastapi==0.111.0
+uvicorn==0.29.0
+motor==3.4.0          # async MongoDB driver (NOT pymongo)
+passlib[argon2]==1.7.4
+pydantic==2.7.0
+httpx==0.27.0
 `);
 }
 
