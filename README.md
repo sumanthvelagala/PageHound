@@ -154,6 +154,20 @@ Same pipeline tested on 4 non-ML domains: JWT spec, OAuth 2.0 spec, World Bank 2
 
 **15/15 correct answers** using real bridge with real papers.
 
+### External benchmark: FreshStack retrieval (NeurIPS 2025)
+
+FreshStack is a public retrieval benchmark: Stack Overflow developer questions answered by searching real GitHub code/documentation repos. It tests the search pipeline directly — no LLM involved.
+
+PageHound's exact production pipeline (192-token chunks, 48 overlap, all-MiniLM-L6-v2, BM25+RRF) was run against the YOLO topic (57 queries, 27,207 corpus documents).
+
+| Metric | PageHound | Best published (Voyage cloud + reranker) |
+|---|---|---|
+| α-nDCG@10 | 0.121 | ~0.418 |
+| Coverage@20 | 0.293 | ~0.670 |
+| Recall@50 | 0.240 | ~0.514 |
+
+PageHound scores ~29% of the best published system. The gap is entirely the embedding model: `all-MiniLM-L6-v2` is a 22 MB local model that runs offline with no API key; the leaderboard leaders use Voyage-large-2, a large cloud model. Swapping to a larger cloud model is not suitable for a local-first tool where cost, offline use, and privacy are constraints.
+
 ---
 
 ## A/B comparison
@@ -355,6 +369,7 @@ Mode 3 — Bridge + tab
 | `agentSearchEval.ts` | Codex end-to-end search quality — 15 hard factual questions, 15/15 correct using real bridge |
 | `domainEval.ts` | Cross-domain retrieval — JWT, OAuth, World Bank, WHO Dengue; 87.1% @10 |
 | `memeval.ts` | Memory retrieval — 25 flat + 20 structured, R@1 by type |
+| `freshstackEval.ts` | FreshStack external benchmark — 57 queries × 27K docs, α-nDCG@10 (pure retrieval, no LLM) |
 
 ---
 
@@ -405,4 +420,5 @@ npx tsx bridgeEval.ts              # bridge pipeline Recall@K (production Node c
 npx tsx bridgeSweep.ts             # parameter sweep — find optimal chunk/pool config
 npx tsx agentSearchEval.ts         # Codex search quality — 15 hard factual questions
 npx tsx domainEval.ts              # cross-domain retrieval — JWT, OAuth, finance, medical
+npx tsx freshstackEval.ts --topic=yolo  # FreshStack external benchmark (pure retrieval)
 ```

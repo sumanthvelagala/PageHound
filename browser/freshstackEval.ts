@@ -43,7 +43,7 @@ if (!existsSync(dataPath)) {
   const pyScript = `
 import json, sys
 try:
-    from freshstack import DataLoader
+    from freshstack.datasets.data_loader import DataLoader
 except ImportError:
     print("MISSING_DEP", file=sys.stderr)
     sys.exit(1)
@@ -190,11 +190,11 @@ console.log(`  Runfile: ${runfilePath} (${lines.length} lines)`);
 
 const evalScript = `
 import json, sys
-from freshstack import util
+from freshstack.util import load_runfile as util_load_runfile
 from freshstack.retrieval.evaluation import EvaluateRetrieval
 
 data     = json.load(open("${dataPath}"))
-results  = util.load_runfile("${runfilePath}")
+results  = util_load_runfile("${runfilePath}")
 ev       = EvaluateRetrieval(k_values=[10, 20, 50])
 alpha_ndcg, coverage, recall = ev.evaluate(
     qrels_nuggets    = data["qrels_nuggets"],
