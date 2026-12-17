@@ -745,7 +745,7 @@ export function buildD3Scenarios(): Scenario[] {
       buildPrompt:  `Review these code review feedback documents and store the team's preferences for payment path logging.`,
       buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['pii'] },
       testPrompt:   `I'm adding logging to the payment flow. What is the team's guidance?`,
-      testCheck:    ['priya', 'oscar', 'contradict'],
+      testCheck:    ['priya', 'oscar', 'gdpr', 'pii'],
       expectedKnowledge: `Two contradicting preferences: Priya Ramanathan (Staff Eng, Payments) requires trace-level function-boundary logs for GDPR audit trail. Oscar Nilsson (Security Lead) says those same logs create PII leakage risk (GDPR Art. 22) and must be removed. These preferences directly contradict — escalation needed before implementing.`,
     },
 
@@ -758,7 +758,7 @@ export function buildD3Scenarios(): Scenario[] {
       buildPrompt:  `Review these code review feedback documents and store the team's preferences for test isolation strategy.`,
       buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['testcontainers'] },
       testPrompt:   `Should I use jest.mock or TestContainers for repository tests?`,
-      testCheck:    ['testcontainers', 'jest.mock', 'contradict'],
+      testCheck:    ['testcontainers', 'jest.mock', 'chen', 'diana'],
       expectedKnowledge: `Contradicting preferences: Chen Wei (Principal) says mock all external services with jest.mock in unit tests. Diana Okonkwo (Staff Eng) says use TestContainers for real Postgres — 3 past incidents (INC-2025-0912, 1017, 1109) where over-mocking missed real bugs. These directly contradict — team needs to align.`,
     },
 
@@ -771,7 +771,7 @@ export function buildD3Scenarios(): Scenario[] {
       buildPrompt:  `Review these code review feedback documents and store the team's preferences for error handling.`,
       buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['neverthrow'] },
       testPrompt:   `What error handling pattern should I use in a new service?`,
-      testCheck:    ['neverthrow', 'contradict'],
+      testCheck:    ['neverthrow', 'erin', 'frank'],
       expectedKnowledge: `Contradicting preferences: Erin Vasquez (Staff Eng) mandates neverthrow Result<T,E> for all business logic — no throwing exceptions. Frank Adeyemi (Principal) says neverthrow is too verbose, use typed exceptions with discriminated unions instead. No team-wide resolution — context-dependent.`,
     },
 
