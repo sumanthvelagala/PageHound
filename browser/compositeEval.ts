@@ -357,11 +357,20 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
 
   const { passed: kwWithPassed, missing: kwWithMissing } = checkKeywords(withResult.answer, scenario.testCheck);
   let withPassed = kwWithPassed;
-  let withMissing = kwWithMissing;
+  let withMissing = [...kwWithMissing];
   if (scenario.expectedKnowledge && process.env.OPENAI_API_KEY) {
     const j = await llmJudge(scenario.testPrompt, scenario.expectedKnowledge, withResult.answer);
     withPassed  = kwWithPassed || j.passed;
     withMissing = withPassed ? [] : ['(llm judge failed)'];
+  }
+  // Check required test-phase tools (e.g. get_memory_history, get_related_memories)
+  if (scenario.testToolRequired) {
+    const calledTestTools = new Set(withResult.toolCalls.map(c => c.tool));
+    const missingTestTools = scenario.testToolRequired.filter(t => !calledTestTools.has(t));
+    if (missingTestTools.length) {
+      withPassed = false;
+      missingTestTools.forEach(t => withMissing.push(`test-tool:${t}`));
+    }
   }
 
   console.log(withPassed ? ` ✓ PASS  tools: ${withTools.join(', ')}` : ` ✗ FAIL — missing: ${withMissing.join(', ')}`);

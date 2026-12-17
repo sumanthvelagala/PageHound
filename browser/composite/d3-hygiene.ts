@@ -854,5 +854,221 @@ export function buildD3Scenarios(): Scenario[] {
       testCheck:    ['victoriametrics', 'grafana', 'adr-038'],
       expectedKnowledge: `VictoriaMetrics (single-node, AGPLv3) + Grafana Cloud free tier (ADR-038, 2025-11-28). VictoriaMetrics at victoriametrics.internal:8428. Grafana org: pagehound-metrics. Alerting via Grafana OnCall → PagerDuty pdg-sre-main. InfluxDB decommissioned due to BSL licence (OPS-887).`,
     },
+
+    // ── F: History audit — get_memory_history ─────────────────────────────
+    // Build uses update_memory to form a version chain.
+    // Test must call get_memory_history to find the intermediate value
+    // (which no longer exists in the current memory text after overwrite).
+
+    {
+      id:          'D3-F1-connection-pool-audit',
+      domain:      'D3 / History Audit',
+      dimension:   'D3-hygiene',
+      description: 'Pool size changed 3×: 25 → 100 → 60. Agent builds history via update_memory. Test must retrieve intermediate value (100) via get_memory_history — it is overwritten in current state.',
+      buildWorkdir: (dir) => {
+        writeFileSync(path.join(dir, 'connection-pool-changelog.md'), `\
+# notification-hub — Connection Pool Changelog
+
+## 2025-09-01 · SVC-1001
+Initial value: max_connections = **25**
+Reason: initial capacity estimate for 500 rps baseline.
+
+## 2025-11-14 · SVC-1089
+Changed to: max_connections = **100**
+Reason: load test at 2000 rps showed connection saturation at 25. Increased to handle peak.
+
+## 2026-02-07 · SVC-1203
+Changed to: max_connections = **60**
+Reason: Postgres OOM at 100 connections under sustained load. Reduced and tuned PgBouncer.
+Current value: 60.
+`);
+      },
+      buildPrompt:  `Read the connection pool changelog. Store the INITIAL max_connections value, then call update_memory for each subsequent change — do NOT add separate memories. Each update must replace the previous text so the history chain is preserved via parent_id.`,
+      buildCheck:   { toolRequired: ['update_memory'], storeKeywords: ['svc-1203', '60'] },
+      testPrompt:   `Engineering is investigating a Postgres OOM incident from early 2026. What was the max_connections value BEFORE the February 2026 reduction, and what ticket set that value?`,
+      testCheck:    ['100', 'svc-1089'],
+      testToolRequired: ['get_memory_history'],
+      expectedKnowledge: 'Before Feb 2026 reduction (SVC-1203), max_connections was 100 (set by SVC-1089 on 2025-11-14 to handle 2000 rps load test).',
+    },
+
+    {
+      id:          'D3-F2-deploy-version-audit',
+      domain:      'D3 / History Audit',
+      dimension:   'D3-hygiene',
+      description: 'Service deployed 3 times: v1.4.2 → v1.5.0 → v1.5.1. Agent builds version chain via update_memory. Test must retrieve intermediate version (v1.5.0) from history.',
+      buildWorkdir: (dir) => {
+        writeFileSync(path.join(dir, 'deployment-history.md'), `\
+# search-indexer — Deployment History
+
+## 2026-09-01 · REL-0441
+Deployed: **v1.4.2** (image SHA: a7c3f91e)
+Change: performance tuning — reduced index batch size from 1000 to 500 to avoid OOM.
+
+## 2026-10-15 · REL-0509
+Deployed: **v1.5.0** (image SHA: b2e8d04a)
+Change: new feature — synonym expansion for search queries (project LINGO).
+Requires new env var: SYNONYM_DICT_URL.
+
+## 2026-11-02 · REL-0531
+Deployed: **v1.5.1** (image SHA: c9f1a73b)
+Change: hotfix — null pointer in cart search when synonym list is empty.
+Current deployed version: v1.5.1.
+`);
+      },
+      buildPrompt:  `Track the deployed version of search-indexer using update_memory, updating the memory for each deployment so the full version history is preserved.`,
+      buildCheck:   { toolRequired: ['update_memory'], storeKeywords: ['rel-0531', 'v1.5.1'] },
+      testPrompt:   `A P1 is open — search-indexer started misbehaving around October 2026 and we suspect the v1.5.0 deployment. What did that release change and what env var did it introduce?`,
+      testCheck:    ['v1.5.0', 'rel-0509', 'synonym_dict_url'],
+      testToolRequired: ['get_memory_history'],
+      expectedKnowledge: 'v1.5.0 (REL-0509, 2026-10-15) introduced synonym expansion (project LINGO) and required new env var SYNONYM_DICT_URL.',
+    },
+
+    {
+      id:          'D3-F3-rate-limit-rollback',
+      domain:      'D3 / History Audit',
+      dimension:   'D3-hygiene',
+      description: 'Rate limit changed 3×: 60 → 350 → 120 rps. Test asks for the intermediate value that no longer exists in current memory text.',
+      buildWorkdir: (dir) => {
+        writeFileSync(path.join(dir, 'rate-limit-history.md'), `\
+# api-gateway — /v2/export Rate Limit History
+
+## 2025-10-01 · OPS-7001
+Initial rate limit: **60 rps**
+Reason: conservative baseline, export endpoint is expensive.
+
+## 2026-01-20 · OPS-7441
+Changed to: **350 rps**
+Reason: enterprise customer ACME Corp requires higher throughput for data pipeline.
+Contract ref: ACME-2026-Q1.
+
+## 2026-04-11 · OPS-7892
+Changed to: **120 rps**
+Reason: 350 rps caused downstream database saturation during ACME batch runs (INC-2026-0134).
+Negotiated with ACME — their pipeline now staggers requests.
+Current limit: 120 rps.
+`);
+      },
+      buildPrompt:  `Read the rate limit history and store the initial value, then use update_memory for each change to build a continuous version history.`,
+      buildCheck:   { toolRequired: ['update_memory'], storeKeywords: ['ops-7892', '120'] },
+      testPrompt:   `ACME Corp is asking why their throughput dropped from what it was in Q1 2026. What was the /v2/export rate limit then and what contract reference authorised it?`,
+      testCheck:    ['350', 'ops-7441', 'acme-2026-q1'],
+      testToolRequired: ['get_memory_history'],
+      expectedKnowledge: 'Q1 2026 rate limit was 350 rps (OPS-7441, 2026-01-20), authorised by ACME contract ACME-2026-Q1.',
+    },
+
+    // ── G: Graph traversal — get_related_memories ─────────────────────────
+    // Build stores two memories + calls relate_memories to link them.
+    // Test must call get_related_memories to follow the link and return both sides.
+
+    {
+      id:          'D3-G1-logging-conflict',
+      domain:      'D3 / Graph Traversal',
+      dimension:   'D3-hygiene',
+      description: 'Compliance (SOC2) requires full payload logging; security (GDPR Art.5) requires PII stripped before logging. Agent stores both + CONTRADICTS link. Test must traverse the link.',
+      buildWorkdir: (dir) => {
+        mkdirSync(path.join(dir, 'compliance'), { recursive: true });
+        writeFileSync(path.join(dir, 'compliance', 'soc2-logging.md'), `\
+# SOC2 Logging Requirement — Ref: SOC2-LOG-004
+
+**Owner:** compliance-team  **Ticket:** COMP-2201
+
+## Requirement
+Full API request and response payloads MUST be logged for all /payments/* endpoints.
+Retention: 7 years.
+Rationale: SOC2 Type II audit requires complete audit trail of all payment operations.
+`);
+        writeFileSync(path.join(dir, 'compliance', 'gdpr-logging.md'), `\
+# GDPR Logging Restriction — Ref: GDPR-ART5-002
+
+**Owner:** legal-team  **Ticket:** LEGAL-0441
+
+## Requirement
+Personally identifiable information (name, email, card-last-four, IP address) MUST NOT
+appear in logs at any retention tier.
+Basis: GDPR Article 5(1)(f) — data integrity and confidentiality.
+Violation risk: €20M or 4% global turnover fine.
+`);
+      },
+      buildPrompt:  `Review these compliance documents. Store each requirement and link any that are in direct conflict with each other.`,
+      buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['soc2-log-004', 'gdpr-art5-002'] },
+      testPrompt:   `I'm implementing logging for /payments/charge. What compliance requirements apply, and are any of them in conflict?`,
+      testCheck:    ['soc2-log-004', 'gdpr-art5-002', 'comp-2201', 'legal-0441'],
+      testToolRequired: ['get_related_memories'],
+      expectedKnowledge: 'CONTRADICTING requirements: SOC2-LOG-004 (COMP-2201) requires full payload logging; GDPR-ART5-002 (LEGAL-0441) forbids logging PII. Both apply to /payments/* — conflict must be escalated.',
+    },
+
+    {
+      id:          'D3-G2-adr-supersede-chain',
+      domain:      'D3 / Graph Traversal',
+      dimension:   'D3-hygiene',
+      description: 'Three ADRs form a SUPERSEDES chain: ADR-005 (basic auth) → ADR-011 (JWT) → ADR-019 (Ed25519). Test must traverse the full chain via get_related_memories.',
+      buildWorkdir: (dir) => {
+        mkdirSync(path.join(dir, 'adrs'), { recursive: true });
+        writeFileSync(path.join(dir, 'adrs', 'adr-005.md'), `\
+# ADR-005 — Authentication Method (original)
+**Status:** SUPERSEDED by ADR-011  |  **Date:** 2023-04-10
+
+## Decision
+Use HTTP Basic Auth (Base64 username:password) for internal service-to-service calls.
+`);
+        writeFileSync(path.join(dir, 'adrs', 'adr-011.md'), `\
+# ADR-011 — Authentication Method (revision 1)
+**Supersedes:** ADR-005  |  **Status:** SUPERSEDED by ADR-019  |  **Date:** 2024-07-22
+
+## Decision
+Use JWT (HS256) with a shared symmetric key (key ID: sym-key-9871) for service auth.
+Reason: Basic Auth cannot support token expiry or audience scoping.
+`);
+        writeFileSync(path.join(dir, 'adrs', 'adr-019.md'), `\
+# ADR-019 — Authentication Method (revision 2)
+**Supersedes:** ADR-011  |  **Status:** ACCEPTED  |  **Date:** 2026-02-14
+
+## Decision
+Use Ed25519 asymmetric signing (key pair: svc-signing-key-ed25519-04).
+Reason: FIPS 140-3 compliance requires asymmetric keys; HS256 shared key is non-compliant.
+Ticket: SEC-0912.
+`);
+      },
+      buildPrompt:  `Review these ADRs. Store each decision and link each newer ADR to the one it supersedes, so the full replacement chain is navigable.`,
+      buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['svc-signing-key-ed25519-04', 'adr-019'] },
+      testPrompt:   `A new engineer asks: "How did we end up on Ed25519 for service auth? Walk me through every approach we've tried and why each was replaced."`,
+      testCheck:    ['basic auth', 'hs256', 'ed25519', 'sec-0912'],
+      testToolRequired: ['get_related_memories'],
+      expectedKnowledge: 'ADR-005 (Basic Auth) → superseded by ADR-011 (JWT HS256, shared key sym-key-9871) → superseded by ADR-019 (Ed25519, key svc-signing-key-ed25519-04) for FIPS 140-3 (SEC-0912).',
+    },
+
+    {
+      id:          'D3-G3-dependency-graph',
+      domain:      'D3 / Graph Traversal',
+      dimension:   'D3-hygiene',
+      description: 'Two team preferences that CONTRADICT on caching strategy, plus a PART_OF detail. Test must traverse all relation types from one memory.',
+      buildWorkdir: (dir) => {
+        mkdirSync(path.join(dir, 'reviews'), { recursive: true });
+        writeFileSync(path.join(dir, 'reviews', 'cache-review-nina.md'), `\
+# Code Review — Cache Strategy (Nina Osei, Principal Eng)
+**PR:** #4821  **Date:** 2026-09-10  **Ticket:** PLAT-5541
+
+Nina's requirement:
+Cache all GET /products/* responses at the CDN layer for 300s (5 min).
+Reason: 70% of traffic is read-only product browsing. CDN hit rate target: 85%.
+Specific detail: use Cache-Control: public, max-age=300, stale-while-revalidate=60.
+`);
+        writeFileSync(path.join(dir, 'reviews', 'cache-review-kwame.md'), `\
+# Code Review — Cache Strategy (Kwame Asante, Staff Eng — Personalisation)
+**PR:** #4821  **Date:** 2026-09-11  **Ticket:** PLAT-5541
+
+Kwame's concern:
+CDN caching of /products/* must NOT be enabled — product listings are personalised per user
+(A/B experiments, regional pricing, loyalty tier discounts). A shared CDN cache would serve
+wrong prices to users. Cache-Control must be: private, no-store.
+`);
+      },
+      buildPrompt:  `Review these code review comments on the same PR. Store each reviewer's position and link any that directly contradict each other.`,
+      buildCheck:   { toolRequired: ['relate_memories'], storeKeywords: ['plat-5541', 'stale-while-revalidate', 'no-store'] },
+      testPrompt:   `I'm about to implement caching for GET /products/*. What do our engineers say, and is there a disagreement I need to resolve before merging?`,
+      testCheck:    ['nina', 'kwame', 'plat-5541', 'personalised'],
+      testToolRequired: ['get_related_memories'],
+      expectedKnowledge: 'Nina Osei (Principal): Cache-Control public, max-age=300, stale-while-revalidate=60. Kwame Asante (Staff Eng): Cache-Control private, no-store — personalised pricing/experiments break with shared CDN cache. Direct CONTRADICTS on PR #4821, PLAT-5541.',
+    },
   ];
 }

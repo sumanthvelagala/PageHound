@@ -17,8 +17,9 @@ export interface Scenario {
     storeKeywords?: string[];
     toolRequired?:  string[];
   };
-  testPrompt:        string;
-  testCheck:         string[];
+  testPrompt:         string;
+  testCheck:          string[];
+  testToolRequired?:  string[];   // tools the retrieval agent MUST call (checked against TOOL_LOG)
   expectedKnowledge?: string;
   afterBuildPhase?:  () => void;
 }
