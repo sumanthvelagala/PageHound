@@ -75,19 +75,44 @@ interface ScenarioResult {
 }
 
 // ── Tool lists ────────────────────────────────────────────────────────────────
-const PAGEHOUND_TOOLS = [
-  'mcp__pagehound__store_memory',   'mcp__pagehound__search_memory',
-  'mcp__pagehound__get_project_context', 'mcp__pagehound__ingest_document',
-  'mcp__pagehound__search_documents', 'mcp__pagehound__relate_memories',
-  'mcp__pagehound__get_related_memories', 'mcp__pagehound__set_project',
-  'mcp__pagehound__list_projects',  'mcp__pagehound__list_documents',
-  'mcp__pagehound__read_page',      'mcp__pagehound__get_memory_history',
-  'mcp__pagehound__get_memory_summary', 'mcp__pagehound__update_memory',
-  'mcp__pagehound__delete_memory',  'mcp__pagehound__list_memories',
-  'mcp__pagehound__update_current_work', 'mcp__pagehound__add_plan_item',
-  'mcp__pagehound__complete_plan_item',  'mcp__pagehound__remove_document',
-];
 const BASE_TOOLS = ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep'];
+
+// All 20 tools — used when no dimension override is set
+const PAGEHOUND_TOOLS_ALL = [
+  'mcp__pagehound__store_memory',       'mcp__pagehound__search_memory',
+  'mcp__pagehound__get_project_context','mcp__pagehound__ingest_document',
+  'mcp__pagehound__search_documents',   'mcp__pagehound__relate_memories',
+  'mcp__pagehound__get_related_memories','mcp__pagehound__set_project',
+  'mcp__pagehound__list_projects',      'mcp__pagehound__list_documents',
+  'mcp__pagehound__read_page',          'mcp__pagehound__get_memory_history',
+  'mcp__pagehound__get_memory_summary', 'mcp__pagehound__update_memory',
+  'mcp__pagehound__delete_memory',      'mcp__pagehound__list_memories',
+  'mcp__pagehound__update_current_work','mcp__pagehound__add_plan_item',
+  'mcp__pagehound__complete_plan_item', 'mcp__pagehound__remove_document',
+];
+
+// Per-dimension subsets — only the tools each dimension actually exercises
+const DIM_TOOLS: Record<string, string[]> = {
+  // D3: memory hygiene (no documents, no plan flow)
+  'D3-hygiene': [
+    'mcp__pagehound__store_memory',       'mcp__pagehound__search_memory',
+    'mcp__pagehound__get_project_context','mcp__pagehound__set_project',
+    'mcp__pagehound__list_projects',      'mcp__pagehound__list_memories',
+    'mcp__pagehound__update_memory',      'mcp__pagehound__delete_memory',
+    'mcp__pagehound__relate_memories',    'mcp__pagehound__get_related_memories',
+    'mcp__pagehound__get_memory_history', 'mcp__pagehound__get_memory_summary',
+  ],
+  // D1: document retrieval — adds document tools, skips plan/history tools
+  'D1-retrieval': [
+    'mcp__pagehound__store_memory',       'mcp__pagehound__search_memory',
+    'mcp__pagehound__get_project_context','mcp__pagehound__set_project',
+    'mcp__pagehound__list_projects',      'mcp__pagehound__ingest_document',
+    'mcp__pagehound__search_documents',   'mcp__pagehound__list_documents',
+    'mcp__pagehound__read_page',          'mcp__pagehound__remove_document',
+  ],
+  // D4: SWE tasks — adds plan flow, keeps documents
+  'D4-swe': PAGEHOUND_TOOLS_ALL,
+};
 
 // ── AGENTS.md templates ───────────────────────────────────────────────────────
 const AGENTS_MD_BUILD = (task: string) => `\
@@ -166,7 +191,7 @@ function checkBuild(toolCalls: ToolCall[], check: Scenario['buildCheck']): { pas
   return { passed: missing.length === 0, missing };
 }
 
-async function runClaude(workDir: string, dataDir: string, mode: RunMode): Promise<PhaseResult> {
+async function runClaude(workDir: string, dataDir: string, mode: RunMode, phTools = PAGEHOUND_TOOLS_ALL): Promise<PhaseResult> {
   try { writeFileSync(TOOL_LOG, ''); } catch { /* ok */ }
   const withMcp = mode !== 'test-without';
 
@@ -182,7 +207,7 @@ async function runClaude(workDir: string, dataDir: string, mode: RunMode): Promi
   }, null, 2));
 
   const allowedTools = withMcp
-    ? [...BASE_TOOLS, ...PAGEHOUND_TOOLS].join(',')
+    ? [...BASE_TOOLS, ...phTools].join(',')
     : BASE_TOOLS.join(',');
 
   const instruction = mode === 'build'
@@ -262,13 +287,13 @@ function listFilesRecursive(dir: string, base = dir): string[] {
   return out;
 }
 
-async function runPhase(agentsMd: string, setup: (dir: string) => void, dataDir: string, mode: RunMode): Promise<PhaseResult & { filesInWorkdir: string[] }> {
+async function runPhase(agentsMd: string, setup: (dir: string) => void, dataDir: string, mode: RunMode, phTools = PAGEHOUND_TOOLS_ALL): Promise<PhaseResult & { filesInWorkdir: string[] }> {
   const workDir = path.join(tmpdir(), `ccomp-${Date.now()}`);
   mkdirSync(workDir, { recursive: true });
   setup(workDir);
   writeFileSync(path.join(workDir, 'AGENTS.md'), agentsMd);
   const filesInWorkdir = listFilesRecursive(workDir).filter(f => f !== 'AGENTS.md');
-  const result = await runClaude(workDir, dataDir, mode);
+  const result = await runClaude(workDir, dataDir, mode, phTools);
   try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ok */ }
   return { ...result, filesInWorkdir };
 }
@@ -310,6 +335,8 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   if (existsSync(dataDir)) rmSync(dataDir, { recursive: true, force: true });
   mkdirSync(dataDir, { recursive: true });
 
+  const phTools = scenario.dimension ? (DIM_TOOLS[scenario.dimension] ?? PAGEHOUND_TOOLS_ALL) : PAGEHOUND_TOOLS_ALL;
+
   // ── Phase 1: build ─────────────────────────────────────────────────────────
   console.log(`\n   Phase 1 — ${scenario.buildPrompt.slice(0, 100)}`);
   process.stdout.write('      running claude (up to 10min)...');
@@ -317,7 +344,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   const buildResult = await runPhase(
     AGENTS_MD_BUILD(scenario.buildPrompt),
     scenario.buildWorkdir,
-    dataDir, 'build',
+    dataDir, 'build', phTools,
   );
 
   scenario.afterBuildPhase?.();
@@ -345,7 +372,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   console.log(`\n   Phase 2 — ${scenario.testPrompt}`);
   process.stdout.write('      with PageHound...');
 
-  const withResult = await runPhase(AGENTS_MD_TEST(scenario.testPrompt), () => {}, dataDir, 'test-with');
+  const withResult = await runPhase(AGENTS_MD_TEST(scenario.testPrompt), () => {}, dataDir, 'test-with', phTools);
   const withTools  = [...new Set(withResult.toolCalls.map(c => c.tool))].filter(Boolean);
 
   const { passed: kwWithPassed, missing: kwWithMissing } = checkKeywords(withResult.answer, scenario.testCheck);
@@ -366,7 +393,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   // ── Phase 2: test WITHOUT ──────────────────────────────────────────────────
   process.stdout.write('      without PageHound...');
 
-  const withoutResult = await runPhase(AGENTS_MD_TEST(scenario.testPrompt), () => {}, '', 'test-without');
+  const withoutResult = await runPhase(AGENTS_MD_TEST(scenario.testPrompt), () => {}, '', 'test-without', phTools);
   const { passed: withoutPassed } = checkKeywords(withoutResult.answer, scenario.testCheck);
 
   console.log(withoutPassed
