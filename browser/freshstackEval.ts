@@ -8,7 +8,7 @@
  * Usage:
  *   npx tsx freshstackEval.ts                     # topic=yolo (smallest, 57 queries)
  *   npx tsx freshstackEval.ts --topic=langchain    # 203 queries
- *   npx tsx freshstackEval.ts --topic=yolo --max-docs=500  # limit corpus for speed
+ *   npx tsx freshstackEval.ts --max-docs=500       # limit corpus for speed
  *
  * Topics: yolo | langchain | laravel | angular | godot
  *
@@ -17,19 +17,19 @@
 
 import path             from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync }    from 'node:child_process';
 import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir }       from 'node:os';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_SRC = path.resolve(__dirname, '../bridge/src/nodeSearch.mjs');
 const RESULTS_DIR = path.join(__dirname, 'freshstack-results');
 
 // ── Args ──────────────────────────────────────────────────────────────────────
-const argv = process.argv.slice(2);
+const argv    = process.argv.slice(2);
 const topic   = argv.find(a => a.startsWith('--topic='))?.split('=')[1] ?? 'yolo';
 const maxDocs = parseInt(argv.find(a => a.startsWith('--max-docs='))?.split('=')[1] ?? '0');
-const topK    = 20; // FreshStack evaluates at k=10/20/50
+const topK    = 20;
 
 console.log(`\n=== FreshStack × PageHound Search Benchmark ===`);
 console.log(`Topic: ${topic}${maxDocs ? `  (corpus capped at ${maxDocs} docs)` : ''}`);
@@ -37,7 +37,7 @@ console.log(`Topic: ${topic}${maxDocs ? `  (corpus capped at ${maxDocs} docs)` :
 // ── Step 1: Load FreshStack dataset via Python ────────────────────────────────
 console.log(`\n[1/4] Loading FreshStack dataset...`);
 
-const dataPath = path.join(tmpdir(), `freshstack-${topic}.json`);
+const dataPath = path.join(tmpdir(), `freshstack-${topic}${maxDocs ? `-cap${maxDocs}` : ''}.json`);
 
 if (!existsSync(dataPath)) {
   const pyScript = `
@@ -100,7 +100,7 @@ console.log(`  Corpus: ${corpusDocs.length.toLocaleString()} docs  Queries: ${qu
 
 // ── Step 2: Build index ───────────────────────────────────────────────────────
 console.log(`\n[2/4] Building search index (chunking + embedding)...`);
-console.log(`  This uses PageHound's exact pipeline: 192-token chunks, MiniLM-L6-v2, BM25+RRF`);
+console.log(`  Pipeline: 192-token chunks, MiniLM-L6-v2, BM25+RRF`);
 
 const {
   chunkWords, buildOramaIndex, oramaSearch, hybridSearch, embedBatch,
@@ -113,17 +113,14 @@ const {
 };
 
 const EMBED_BATCH = 64;
-
-// Build flat arrays for the index
-const allChunkTexts: string[]  = [];
-const allDocIds:     string[]  = [];
+const allChunkTexts: string[] = [];
+const allDocIds:     string[] = [];
 
 for (const [docId, doc] of corpusDocs) {
   const text  = [doc.title, doc.text].filter(Boolean).join('\n').trim();
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (!words.length) continue;
-  const boundaries: [number, number][] = [[0, 1]];
-  const chunks = chunkWords(words, boundaries);
+  const chunks = chunkWords(words, [[0, 1]]);
   for (const chunk of chunks) {
     allChunkTexts.push(chunk.text);
     allDocIds.push(docId);
@@ -150,21 +147,28 @@ console.log(' done');
 console.log(`\n[3/4] Running ${queryPairs.length} queries...`);
 
 const runResults: Record<string, Record<string, number>> = {};
+const latEmbed: number[] = [];
+const latSearch: number[] = [];
 
 for (let qi = 0; qi < queryPairs.length; qi++) {
   const [qid, qtext] = queryPairs[qi];
   if (qi % 10 === 0) process.stdout.write(`\r  Query ${qi + 1}/${queryPairs.length}  `);
 
-  const [queryVec]  = await embedBatch([qtext]);
+  const t0 = performance.now();
+  const [queryVec] = await embedBatch([qtext]);
+  const t1 = performance.now();
   const bm25Hits    = await oramaSearch(oramaDb, qtext, Math.max(200, 3 * topK));
   const topChunkIdx = hybridSearch(queryVec, topK * 5, bm25Hits, allChunkVecs);
+  const t2 = performance.now();
 
-  // Aggregate chunk scores to doc level: take max score per doc
+  latEmbed.push(t1 - t0);
+  latSearch.push(t2 - t1);
+
   const docScores: Record<string, number> = {};
   for (let rank = 0; rank < topChunkIdx.length; rank++) {
     const chunkIdx = topChunkIdx[rank];
     const docId    = allDocIds[chunkIdx];
-    const score    = 1 / (rank + 1); // reciprocal rank as proxy score
+    const score    = 1 / (rank + 1);
     if (docScores[docId] === undefined || docScores[docId] < score) {
       docScores[docId] = score;
     }
@@ -172,6 +176,16 @@ for (let qi = 0; qi < queryPairs.length; qi++) {
   runResults[qid] = docScores;
 }
 console.log(`\r  Done: ${queryPairs.length} queries processed`);
+
+function pct(arr: number[], p: number) {
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.floor(s.length * p)];
+}
+const mean = (arr: number[]) => arr.reduce((a, b) => a + b, 0) / arr.length;
+
+console.log(`\n── Latency per query ──`);
+console.log(`  embed   mean=${mean(latEmbed).toFixed(0)}ms  p90=${pct(latEmbed, 0.9).toFixed(0)}ms`);
+console.log(`  search  mean=${mean(latSearch).toFixed(0)}ms  p90=${pct(latSearch, 0.9).toFixed(0)}ms`);
 
 // ── Step 4: Write runfile + evaluate ─────────────────────────────────────────
 console.log(`\n[4/4] Evaluating...`);
@@ -221,16 +235,18 @@ const scores = JSON.parse(evalResult.stdout.toString()) as {
   recall:     Record<string, number>;
 };
 
+const fmtKey = (obj: Record<string, number>, key: string) =>
+  (obj[key] ?? obj[Object.keys(obj)[0]])?.toFixed(4);
+
 console.log(`\n${'─'.repeat(60)}`);
 console.log(`FreshStack Results — topic: ${topic}  (PageHound hybrid BM25+MiniLM)`);
 console.log(`${'─'.repeat(60)}`);
-console.log(`α-nDCG@10 : ${scores.alpha_ndcg['NDCG@10']?.toFixed(4) ?? scores.alpha_ndcg[Object.keys(scores.alpha_ndcg)[0]]?.toFixed(4)}`);
-console.log(`Coverage@20: ${scores.coverage['Coverage@20']?.toFixed(4)   ?? scores.coverage[Object.keys(scores.coverage)[0]]?.toFixed(4)}`);
-console.log(`Recall@50 : ${scores.recall['Recall@50']?.toFixed(4)     ?? scores.recall[Object.keys(scores.recall)[0]]?.toFixed(4)}`);
+console.log(`α-nDCG@10 : ${fmtKey(scores.alpha_ndcg, 'NDCG@10')}`);
+console.log(`Coverage@20: ${fmtKey(scores.coverage,   'Coverage@20')}`);
+console.log(`Recall@50 : ${fmtKey(scores.recall,      'Recall@50')}`);
 console.log(`\nBaseline (best published, fusion+reranker): ~0.40 α-nDCG@10, ~0.72 Coverage@20`);
 console.log(`${'─'.repeat(60)}`);
 
-// Save full results
 const outPath = path.join(RESULTS_DIR, `scores-${topic}.json`);
 writeFileSync(outPath, JSON.stringify({ topic, maxDocs, scores, runfile: runfilePath }, null, 2));
 console.log(`Full scores saved to ${outPath}`);
