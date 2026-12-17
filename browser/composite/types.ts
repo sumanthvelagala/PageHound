@@ -1,0 +1,24 @@
+/**
+ * composite/types.ts — shared types for PageHound-Bench composite benchmark.
+ *
+ * Scenario is intentionally compatible with customEval.ts so the same harness
+ * can run all dimensions. The only addition is the optional `dimension` field
+ * for per-dimension reporting.
+ */
+
+export interface Scenario {
+  id:           string;
+  domain:       string;
+  description:  string;
+  dimension?:   string;          // e.g. 'D3-hygiene', 'D1-search', etc.
+  buildWorkdir: (dir: string) => void;
+  buildPrompt:  string;
+  buildCheck: {
+    storeKeywords?: string[];
+    toolRequired?:  string[];
+  };
+  testPrompt:        string;
+  testCheck:         string[];
+  expectedKnowledge?: string;
+  afterBuildPhase?:  () => void;
+}
