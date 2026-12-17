@@ -22,6 +22,7 @@ import {
   mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync, readdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { buildD2Scenarios } from './composite/d2-recall.js';
 import { buildD3Scenarios } from './composite/d3-hygiene.js';
 import type { Scenario }    from './composite/types.js';
 
@@ -464,9 +465,12 @@ async function main() {
   console.log('\n=== PageHound-Bench: Composite Benchmark ===\n');
 
   // Load dimensions
+  const d2 = buildD2Scenarios();
+  const d3 = buildD3Scenarios();
   const allScenarios: Scenario[] = [
-    ...buildD3Scenarios(),
-    // D1, D2, D4 to be added here
+    ...d2,
+    ...d3,
+    // D1, D4 to be added here
   ];
 
   // Apply filters
@@ -475,7 +479,7 @@ async function main() {
   if (SCENARIO_FILTER) scenarios = scenarios.filter(s => s.id.startsWith(SCENARIO_FILTER));
 
   const estMin = Math.round(scenarios.length * 20);
-  console.log(`Dimensions loaded: D3-hygiene (${buildD3Scenarios().length} scenarios)`);
+  console.log(`Dimensions loaded: D2-recall (${d2.length} scenarios), D3-hygiene (${d3.length} scenarios)`);
   console.log(`Running: ${scenarios.length} scenario(s)  (~${estMin} min, ~${scenarios.length * 3} claude calls)\n`);
 
   const completed  = RESUME ? loadCompleted() : new Set<string>();
