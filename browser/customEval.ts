@@ -42,7 +42,7 @@ import path             from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync, spawn } from 'node:child_process';
 import {
-  mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync, copyFileSync,
+  mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync, copyFileSync, readdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 
@@ -88,7 +88,8 @@ const RESULTS_FILE = path.join(RESULTS_DIR, 'scenario-results.jsonl');
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface ToolCall { ts?: string; tool: string; args?: Record<string, unknown> }
-interface PhaseResult { answer: string; toolCalls: ToolCall[] }
+interface FileOp   { tool: string; path?: string; args: unknown }
+interface PhaseResult { answer: string; toolCalls: ToolCall[]; fileOps: FileOp[] }
 type RunMode = 'build' | 'test-with' | 'test-without';
 
 interface ScenarioResult {
@@ -108,6 +109,11 @@ interface ScenarioResult {
   withoutAnswer:     string;
   withJudgeReason?:  string;
   withoutJudgeReason?: string;
+  coverage?: {
+    filesInWorkdir: string[];
+    filesRead:      string[];
+    ratio:          number;
+  };
 }
 
 interface Scenario {
@@ -1788,6 +1794,8 @@ async function runClaude(workDir: string, dataDir: string, mode: RunMode): Promi
   const args = [
     '-p',
     '--model', 'claude-sonnet-4-6',
+    '--output-format', 'stream-json',
+    '--verbose',
     '--mcp-config', mcpCfgPath,
     '--strict-mcp-config',
     '--allowedTools', allowedTools,
@@ -1799,6 +1807,8 @@ async function runClaude(workDir: string, dataDir: string, mode: RunMode): Promi
   else         delete env.PAGEHOUND_DATA_DIR;
 
   const timeout = mode === 'build' ? BUILD_TIMEOUT : TEST_TIMEOUT;
+
+  const FILE_TOOLS = new Set(['Read', 'Write', 'Edit', 'Bash', 'Glob', 'LS', 'mcp__filesystem__read_file']);
 
   return new Promise(resolve => {
     let timedOut = false;
@@ -1814,28 +1824,64 @@ async function runClaude(workDir: string, dataDir: string, mode: RunMode): Promi
       if (timedOut) process.stdout.write(' TIMEOUT');
       try { rmSync(mcpCfgPath, { force: true }); } catch { /* ok */ }
 
+      // Parse stream-json output: extract answer and file ops
+      let answer = '';
+      const fileOps: FileOp[] = [];
+      for (const line of stdout.split('\n').filter(Boolean)) {
+        try {
+          const ev = JSON.parse(line) as Record<string, unknown>;
+          // Final result line
+          if (ev.type === 'result' && typeof ev.result === 'string') {
+            answer = ev.result.trim();
+          }
+          // Tool use events inside assistant messages
+          if (ev.type === 'assistant') {
+            const msg = ev.message as { content?: unknown[] } | undefined;
+            for (const block of msg?.content ?? []) {
+              const b = block as { type?: string; name?: string; input?: Record<string,unknown> };
+              if (b.type === 'tool_use' && b.name && FILE_TOOLS.has(b.name)) {
+                const p = b.input?.file_path ?? b.input?.path ?? b.input?.pattern ?? b.input?.command;
+                fileOps.push({ tool: b.name, path: typeof p === 'string' ? p : undefined, args: b.input });
+              }
+            }
+          }
+        } catch { /* skip malformed lines */ }
+      }
+
+      // PageHound calls from bridge log
       const toolCalls: ToolCall[] = [];
       if (existsSync(TOOL_LOG)) {
         for (const line of readFileSync(TOOL_LOG, 'utf8').split('\n').filter(Boolean)) {
           try { toolCalls.push(JSON.parse(line)); } catch { /* skip */ }
         }
       }
-      resolve({ answer: stdout.trim(), toolCalls });
+      resolve({ answer, toolCalls, fileOps });
     };
 
     proc.on('close', finish);
-    proc.on('error', () => { try { rmSync(mcpCfgPath, { force: true }); } catch { /* ok */ } resolve({ answer: '', toolCalls: [] }); });
+    proc.on('error', () => { try { rmSync(mcpCfgPath, { force: true }); } catch { /* ok */ } resolve({ answer: '', toolCalls: [], fileOps: [] }); });
   });
 }
 
-async function runPhase(agentsMd: string, setup: (dir: string) => void, dataDir: string, mode: RunMode): Promise<PhaseResult> {
+function listFilesRecursive(dir: string, base = dir): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...listFilesRecursive(full, base));
+    else out.push(path.relative(base, full));
+  }
+  return out;
+}
+
+async function runPhase(agentsMd: string, setup: (dir: string) => void, dataDir: string, mode: RunMode): Promise<PhaseResult & { filesInWorkdir: string[] }> {
   const workDir = path.join(tmpdir(), `ceval-${Date.now()}`);
   mkdirSync(workDir, { recursive: true });
   setup(workDir);
   writeFileSync(path.join(workDir, 'AGENTS.md'), agentsMd);
+  const filesInWorkdir = listFilesRecursive(workDir).filter(f => f !== 'AGENTS.md');
   const result = await runClaude(workDir, dataDir, mode);
   try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ok */ }
-  return result;
+  return { ...result, filesInWorkdir };
 }
 
 // ── Scenario runner ───────────────────────────────────────────────────────────
@@ -1861,10 +1907,25 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   const storeCalls = buildResult.toolCalls.filter(c => c.tool === 'store_memory').length;
   const { passed: buildPassed, missing: buildMissing } = checkBuild(buildResult.toolCalls, scenario.buildCheck);
 
+  // Coverage: which workdir files did the agent actually read?
+  const filesRead = [...new Set(
+    buildResult.fileOps
+      .map(op => op.path)
+      .filter((p): p is string => !!p)
+      .map(p => path.relative(path.sep, p).replace(/^.*ceval-[^/]+\//, ''))
+  )].filter(f => buildResult.filesInWorkdir.includes(f));
+  const coverageRatio = buildResult.filesInWorkdir.length > 0
+    ? filesRead.length / buildResult.filesInWorkdir.length : 0;
+
   console.log(buildPassed
     ? ` ✓ stored (${storeCalls} store_memory calls)`
     : ` ✗ didn't store key facts (missing: ${buildMissing.join(', ')})`);
   console.log(`      tools: ${buildTools.join(', ') || 'none'}`);
+  console.log(`      coverage: ${filesRead.length}/${buildResult.filesInWorkdir.length} files read (${Math.round(coverageRatio * 100)}%)`);
+  if (buildResult.filesInWorkdir.length > 0) {
+    const unread = buildResult.filesInWorkdir.filter(f => !filesRead.includes(f));
+    if (unread.length > 0) console.log(`      unread: ${unread.join(', ')}`);
+  }
   if (buildResult.answer) console.log(`      answer: ${buildResult.answer.slice(0, 160)}`);
 
   // ── Phase 2: Retrieve WITH PageHound ───────────────────────────────────────
@@ -1930,6 +1991,11 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
     withoutAnswer:       withoutResult.answer.slice(0, 1000),
     withJudgeReason:     withJudgeReason     || undefined,
     withoutJudgeReason:  withoutJudgeReason  || undefined,
+    coverage: {
+      filesInWorkdir: buildResult.filesInWorkdir,
+      filesRead,
+      ratio: coverageRatio,
+    },
   };
 }
 
