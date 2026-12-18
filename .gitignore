@@ -4,7 +4,6 @@ test_docs/
 notes.md
 TESTING.md
 *eval-results.json
-archive/
 .cache/
 *.pt
 *.bin
