@@ -115,7 +115,9 @@ Summarize your key findings in your final response.
 
 ### When to write
 ADD    → decision, finding from investigation, root cause discovered, new constraint
-UPDATE → memory is factually wrong (not just outdated phrasing)
+UPDATE → (a) memory is factually wrong OR (b) a value/decision changed over time — use update_memory (not store) so the history chain is preserved; get_memory_history replays the full sequence
+LINK   → after storing: two memories in direct conflict → relate_memories(CONTRADICTS); newer replaces older → relate_memories(SUPERSEDES); detail belongs to a broader entry → relate_memories(PART_OF)
+CLEAN  → tool/library fully abandoned or replaced → delete_memory(old id), then store_memory(replacement)
 NOOP   → already captured accurately
 BEFORE storing → call search_memory() first to avoid duplicates
 DOCUMENTS → call ingest_document() on any PDFs or large reference files so they are searchable in future sessions
@@ -141,6 +143,8 @@ Answer the question directly in your final response.
 - Before a design choice → get_project_context("decision")
 - Touching architecture → get_project_context("architecture")
 - Many prior memories → get_memory_summary() for a quick overview before diving in
+- Memory has relations (conflicts, superseded decisions, linked details) → get_related_memories(id) to traverse the graph
+- Need the value at a specific point in time → get_memory_history(id) to replay the full change sequence
 
 ### When to write
 ADD    → decision, completed plan, new constraint discovered

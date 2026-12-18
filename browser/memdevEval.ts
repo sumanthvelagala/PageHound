@@ -113,8 +113,11 @@ function loadCompleted(jsonlPath: string): Set<string> {
   const done = new Set<string>();
   if (!existsSync(jsonlPath)) return done;
   for (const line of readFileSync(jsonlPath, 'utf8').split('\n').filter(Boolean)) {
-    try { const { instance_id } = JSON.parse(line); if (instance_id) done.add(instance_id); }
-    catch { /* skip */ }
+    try {
+      const { instance_id, model_patch } = JSON.parse(line);
+      // Only skip if patch is non-empty — empty patches mean Codex timed out and should be retried
+      if (instance_id && model_patch && model_patch.trim()) done.add(instance_id);
+    } catch { /* skip */ }
   }
   return done;
 }
@@ -138,12 +141,16 @@ function agentsMd(task: SWETask, withMemory: boolean): string {
 
 You are fixing a bug in ${task.repo}. You have PageHound MCP tools available.
 
-## REQUIRED workflow — follow this exactly:
-1. Call search_memory("${task.repo} architecture patterns") to retrieve any stored knowledge
-2. Call search_documents("${task.problem_statement.slice(0, 80)}") to find relevant code sections
-3. Read the files identified by search results
-4. Make the minimal code change that fixes the issue
-5. Do not add tests or unrelated changes
+## PageHound memory tools available
+You have a persistent memory MCP server connected with tools for searching documents,
+storing and retrieving memories, and managing project context. Use these tools freely
+before coding (to find relevant context) and after fixing (to store your approach).
+
+## Instructions
+1. Use PageHound tools to find relevant context before coding
+2. Make the minimal code change that fixes the issue
+3. Store your fix approach in memory after solving
+4. Do not add tests or unrelated changes
 
 ## Task
 ${task.problem_statement}
@@ -186,6 +193,7 @@ async function runCodex(
     'exec',
     '--approve-for-me',
     '--skip-git-repo-check',
+    '--model', 'gpt-6.2-sol',
     '-C', repoDir,
     '-o', outFile,
   ];
@@ -210,7 +218,7 @@ async function runCodex(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      proc.kill('SIGTERM');
+      proc.kill('SIGKILL');
     }, TIMEOUT_MS);
 
     proc.on('close', () => {
@@ -421,4 +429,4 @@ async function main() {
   console.log('\nEval complete. Run with --score to score patches.');
 }
 
-main().catch(err => { console.error(err); process.exit(1); });
+main().then(() => process.exit(0)).catch(err => { console.error(err); process.exit(1); });
