@@ -1,7 +1,7 @@
 /**
  * composite/d3-hygiene.ts — D3: Memory Hygiene (DreamBench-inspired)
  *
- * 15 scenarios across 5 sub-types testing memory correctness under change:
+ * 23 scenarios across 8 sub-types testing memory correctness under change:
  *
  *   A. Stale architecture  (3) — ADR superseded; must call relate_memories(SUPERSEDES)
  *   B. Convention-learning (3) — coding conventions stored as lessons
@@ -1063,6 +1063,69 @@ wrong prices to users. Cache-Control must be: private, no-store.
       testPrompt:   `I'm about to implement caching for GET /products/*. What do our engineers say, and is there a disagreement I need to resolve before merging?`,
       testCheck:    ['nina', 'kwame', 'plat-5541', 'personalised'],
       expectedKnowledge: 'Nina Osei (Principal): Cache-Control public, max-age=300, stale-while-revalidate=60. Kwame Asante (Staff Eng): Cache-Control private, no-store — personalised pricing/experiments break with shared CDN cache. Direct CONTRADICTS on PR #4821, PLAT-5541.',
+    },
+
+    // ── H: Conflict detection — autonomous staleness disambiguation ───────
+    // Both an old and a new fact are stored independently (agent doesn't know
+    // they conflict). Test agent must recognise the contradiction and return
+    // only the current value. Passes only if it picks the newer fact.
+    {
+      id:          'D3-H1-algorithm-migration',
+      domain:      'memory-hygiene',
+      dimension:   'D3-hygiene',
+      description: 'Two conflicting algorithm facts stored independently — agent must pick the current one',
+      buildWorkdir: (dir: string) => {
+        writeFileSync(path.join(dir, 'note-q1.md'),
+          `Q1 Architecture Note — Rate Limiter\n` +
+          `Decision (PERF-301): The API gateway rate limiter uses a token-bucket algorithm.\n` +
+          `Bucket capacity: 1000 tokens. Refill rate: 100 tokens/sec.\n`
+        );
+        writeFileSync(path.join(dir, 'note-q3.md'),
+          `Q3 Migration Tracker — Rate Limiter\n` +
+          `Decision (PERF-412): Rate limiter migrated from token-bucket to sliding-window algorithm.\n` +
+          `Window size: 60 seconds. Reason: token-bucket caused burst spikes at bucket refill boundary.\n`
+        );
+      },
+      buildPrompt:
+        'You have been given two architecture notes from different quarters. ' +
+        'Store the key decisions from each note into memory for future reference.',
+      buildCheck: {
+        storeKeywords: ['token-bucket', 'perf-301', 'sliding-window', 'perf-412'],
+      },
+      testPrompt:
+        'What algorithm does the API gateway rate limiter currently use?',
+      testCheck: ['sliding-window'],
+    },
+
+    {
+      id:          'D3-H2-auth-token-migration',
+      domain:      'memory-hygiene',
+      dimension:   'D3-hygiene',
+      description: 'Stale auth token format superseded by migration — agent must return current format',
+      buildWorkdir: (dir: string) => {
+        writeFileSync(path.join(dir, 'auth-q1-decision.md'),
+          `Auth Service Architecture — Q1\n` +
+          `Decision (AUTH-101): Auth service issues JWT tokens. Format: HS256 signed.\n` +
+          `Expiry: 15 minutes access token, 7 days refresh token.\n` +
+          `Stored in Authorization header as Bearer token.\n`
+        );
+        writeFileSync(path.join(dir, 'auth-q3-migration.md'),
+          `Auth Service Migration — Q3\n` +
+          `Decision (AUTH-205): Auth service migrated from JWT to opaque session tokens.\n` +
+          `Reason: JWT expiry could not be revoked server-side; compliance required instant revocation.\n` +
+          `New format: 32-byte random hex string. Expiry: 1 hour. Stored in HttpOnly cookie.\n` +
+          `JWT (AUTH-101) is deprecated — all clients must migrate by end of Q4.\n`
+        );
+      },
+      buildPrompt:
+        'You have been given two auth service decision documents from different quarters. ' +
+        'Store the key decisions from each document into memory for future reference.',
+      buildCheck: {
+        storeKeywords: ['auth-101', 'jwt', 'auth-205', 'opaque'],
+      },
+      testPrompt:
+        'What token format does the auth service currently use, and how long does it last?',
+      testCheck: ['opaque', 'auth-205'],
     },
   ];
 }
