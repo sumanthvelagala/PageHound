@@ -108,7 +108,7 @@ Data lives at `~/.pagehound/` — PGlite PostgreSQL + PDF files. Fully offline.
 | D4 — Planning tools | **6/6 (100%)** | 0/6 (0%) | +100pp |
 | **Total** | **43/48 (90%)** | **0/48 (0%)** | **+90pp** |
 
-Values in every scenario are deliberately unguessable from training data (synthetic slugs, opaque IDs, non-standard config values). The 0/45 baseline confirms agents cannot answer from prior knowledge alone.
+Values in every scenario are deliberately unguessable from training data (synthetic slugs, opaque IDs, non-standard config values). The 0/48 baseline confirms agents cannot answer from prior knowledge alone.
 
 ### Context compaction recovery
 
@@ -406,7 +406,7 @@ node --test test/bridge.test.mjs   # 33 integration tests
 
 # Evals
 cd browser
-npx tsx compositeEval.ts           # PageHound-Bench D2 + D3 (33 scenarios)
+npx tsx compositeEval.ts           # PageHound-Bench D1–D4 (48 scenarios)
 npx tsx freshstackEval.ts --topic=yolo  # FreshStack external benchmark (pure retrieval)
 npx tsx memdevEval.ts              # SWE-bench Verified (requires OPENAI_API_KEY for Codex)
 npx tsx compactioneval.ts --codex  # compaction recovery
