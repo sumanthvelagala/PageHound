@@ -256,6 +256,8 @@ read_page("api-spec.pdf", 8)   → when snippet says "see page 8 for full schema
 
 All 20 tools are exposed upfront via MCP `tools/list`. The agent sees every tool name and description immediately — the tier system is lazy-loading encoded in the tool descriptions themselves, not a capability gate.
 
+The bridge also exposes a `pagehound-instructions` prompt via MCP `prompts/list` — a "when to store / when to search" guide any MCP-compatible client can fetch at session start. This is the zero-config alternative to a project `CLAUDE.md`: clients that auto-load MCP prompts (Claude Desktop, etc.) get correct proactive storage behaviour without any extra setup.
+
 ### Documents
 | Tool | What it does |
 |---|---|
@@ -364,6 +366,7 @@ Mode 3 — Bridge + tab
 | `gapeval.ts` | Cross-session decisions — 0% → 80% gap eval |
 | `e2eEval.ts` | End-to-end smoke test — all 20 tools exercised in a single agent session |
 | `llmeval.ts` | LLM tool-use correctness — right tool, right args, right order |
+| `promptsEval.ts` | MCP prompts endpoint validation — protocol check + no-CLAUDE.md agent test (D3-B1 equivalent) |
 
 Archived Codex-era evals are in `browser/archive/`.
 
