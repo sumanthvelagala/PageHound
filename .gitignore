@@ -4,7 +4,6 @@ test_docs/
 notes.md
 TESTING.md
 *eval-results.json
-archive/
 .cache/
 *.pt
 *.bin
@@ -39,11 +38,19 @@ htmlcov/
 browser/node_modules/
 browser/dist/
 browser/memdev-results/
+browser/memdev-results-baseline-v1/
 browser/memdev-repos/
+browser/memdev-docs/
 browser/.playwright-cache/
 browser/test-results/
+browser/composite-results/
+browser/freshstack-results/
 bridge/node_modules/
 bridge/CLAUDE.md
+CLAUDE.md
+AGENTS.md
+browser/CLAUDE.md
+browser/AGENTS.md
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 .DS_Store

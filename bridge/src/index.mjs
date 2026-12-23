@@ -82,7 +82,8 @@ export const TOOLS = [
     name: 'search_documents',
     description:
       'Semantic + keyword search over the user\'s indexed PDFs. ' +
-      'Returns the most relevant verbatim passages with file name and page number.',
+      'Returns the most relevant verbatim passages with file name and page number. ' +
+      'Try this early in any task — the user may have indexed relevant API docs, specs, or references. Call list_documents first to see what is available.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -114,6 +115,12 @@ export const TOOLS = [
     description:
       'Persist a memory across sessions. Shared with all connected agents.\n\n' +
       'ALWAYS call search_memory(query) first — if >0.92 similarity exists, call update_memory instead.\n\n' +
+      'Store GENERALIZABLE insights, not task-specific summaries. Good memories:\n' +
+      '• Architectural patterns: "Module X uses Y as the base class for Z"\n' +
+      '• Key files/entry points: "Bugs in feature A always trace to file B"\n' +
+      '• Invariants: "This shared list is mutated in place — all handlers see changes"\n' +
+      '• Pitfalls: "Never use builtin_str here — use to_native_string for Py2/3 compat"\n' +
+      'Bad memories (too specific, not reusable): "Fixed issue #123 by changing line 45"\n\n' +
       'Scope:\n' +
       '• No project set → global (facts, preferences, cross-project lessons)\n' +
       '• After set_project → project-scoped (decisions, plans, architecture, scope, lessons, constraints)\n\n' +
@@ -154,7 +161,8 @@ export const TOOLS = [
       'Semantic search over global memories + current project memories.\n\n' +
       'Call this:\n' +
       '• Before store_memory — dedup guard (>0.92 similarity → update_memory instead)\n' +
-      '• To recall a fact, preference, or lesson mid-task\n\n' +
+      '• To recall a fact, preference, or lesson mid-task\n' +
+      '• As a fallback when get_project_context returns no results — it covers global and unscoped memories\n\n' +
       'For structured project memory (decisions, plans, architecture) use get_project_context — not this.',
     inputSchema: {
       type: 'object',
@@ -173,9 +181,12 @@ export const TOOLS = [
   {
     name: 'delete_memory',
     description:
-      'Delete a memory by its ID. Use list_memories to find the ID first. ' +
-      'Note: deleting a "lesson" or "architectural_decision" will return an error — ' +
-      'use relate_memories(SUPERSEDES) for reversed decisions, and add a new lesson instead of removing old ones. ' +
+      'Delete a memory by its ID. Use list_memories to find the ID first.\n\n' +
+      'Use delete_memory when an entry is fully abandoned or replaced and keeping it would mislead future retrievals — ' +
+      'for example, a library or service that has been removed from the codebase, or a practice that is now forbidden. ' +
+      'After deleting, store a new memory for the replacement.\n\n' +
+      'Restrictions: "lesson" and "architectural_decision" memories cannot be deleted (system-enforced) — ' +
+      'use relate_memories(SUPERSEDES) to record that a decision was reversed, and add a new lesson instead of removing old ones. ' +
       'For completed plan items use complete_plan_item, not this tool.',
     inputSchema: {
       type: 'object',
@@ -189,13 +200,11 @@ export const TOOLS = [
     name: 'relate_memories',
     description:
       'Declare a typed relationship between two memories. ' +
-      'Use this whenever you store or update a memory that logically connects to an existing one. ' +
+      'Call this after storing a memory that logically connects to an existing one.\n\n' +
       'Relation types:\n' +
-      '• SUPERSEDES — new decision/fact replaces an old one (decisions, preferences that changed)\n' +
-      '• CONTRADICTS — new info conflicts with an existing constraint or fact\n' +
-      '• PART_OF — the new memory is a specific detail or sub-item of a broader existing memory ' +
-        '(e.g. a config value that belongs to an architecture memory). ' +
-        'Call this whenever you add a detail that is part of a larger concept already stored.\n' +
+      '• SUPERSEDES — the newer memory replaces the older one (a decision reversed, a value updated, a preference changed)\n' +
+      '• CONTRADICTS — two memories are in direct conflict: incompatible constraints, opposing team preferences on the same topic, or a new fact that contradicts an existing one. Use this when both memories must be kept but readers need to know they disagree.\n' +
+      '• PART_OF — the new memory is a detail or sub-item of a broader existing memory (a config value that belongs to an architecture memory, a step that belongs to a plan)\n' +
       '• RELATES_TO — general connection when none of the above apply.',
     inputSchema: {
       type: 'object',
@@ -265,9 +274,13 @@ export const TOOLS = [
   {
     name: 'update_memory',
     description:
-      'Correct or refine an existing memory — preserves full version history via a parent_id chain. ' +
-      'Prefer this over delete + store when fixing a fact or clarifying wording. ' +
-      'Note: updating a "lesson" memory is blocked by the system — add a new lesson instead. ' +
+      'Revise an existing memory in place — preserves the full version history via a parent_id chain.\n\n' +
+      'Use update_memory in two situations:\n' +
+      '• Correction: the current text is wrong or misleading and needs to be fixed\n' +
+      '• Evolution: a value or decision changes over time (e.g. a config limit goes from 60 → 400 → 150). ' +
+      'Each update_memory call records the previous value in history; call get_memory_history to replay the full sequence.\n\n' +
+      'Prefer update_memory over delete + store — the history is preserved and the memory ID family stays connected. ' +
+      'Note: updating a "lesson" memory is blocked — add a new lesson instead. ' +
       'Returns the new memory ID (the old ID remains accessible via get_memory_history).',
     inputSchema: {
       type: 'object',
@@ -379,6 +392,46 @@ export const TOOLS = [
     },
   },
 ];
+
+// ── MCP Prompts ───────────────────────────────────────────────────────────────
+// Exposes usage instructions so agents work correctly without a CLAUDE.md file.
+// Clients that support prompts/list (Claude Desktop, etc.) can auto-inject these.
+
+export const PROMPTS = [
+  {
+    name:        'pagehound-instructions',
+    description: 'When and how to use PageHound memory and document tools — include at session start for best results',
+  },
+];
+
+const PROMPT_CONTENT = {
+  'pagehound-instructions': `# PageHound Memory — Usage Instructions
+
+You have access to PageHound memory and document tools via MCP. Use them proactively — do not wait to be asked.
+
+## When to READ (before answering)
+- Any question about past decisions, architecture, config, or project context → search_memory(query) first
+- Looking up API docs, specs, or reference material → list_documents(), then search_documents(query)
+- A search result says "see page N for details" → read_page(file, page_num)
+- Resuming work or checking what's in progress → get_project_context()
+- Memory has relations (conflicts, superseded decisions) → get_related_memories(id)
+- Need a value at a specific point in time → get_memory_history(id)
+
+## When to WRITE (without being asked)
+- Technical decision made → store_memory(text) — always search first to avoid duplicates
+- New constraint or non-obvious fact discovered → store_memory(text)
+- Starting work on a feature → add_plan_item(project_id, text) for each step
+- Completing a step → complete_plan_item(id)
+- Switching tasks or pausing work → update_current_work(text) with current state
+- A stored memory is now wrong → update_memory(id, new_text) — do not create a duplicate
+- Two memories are related → relate_memories(from_id, type, to_id)
+
+## Discipline rules
+- BEFORE storing → call search_memory() first; if it already exists, update instead
+- NEVER store the same fact twice
+- Keep memories factual and specific — include IDs, values, names, not vague descriptions
+- Memories survive context compaction and session restarts — they are the user's long-term knowledge base`,
+};
 
 function validateArgs(tool, args) {
   const a = args ?? {};
@@ -602,6 +655,19 @@ export function createBridge({
   const reply = (id, result) => write({ jsonrpc: '2.0', id, result });
   const fail = (id, code, message) => write({ jsonrpc: '2.0', id, error: { code, message } });
 
+  function handlePromptGet(id, params) {
+    const name = params?.name;
+    const p = PROMPTS.find(p => p.name === name);
+    if (!p) return fail(id, -32602, `Unknown prompt: ${name}`);
+    return reply(id, {
+      description: p.description,
+      messages: [{
+        role:    'user',
+        content: { type: 'text', text: PROMPT_CONTENT[name] },
+      }],
+    });
+  }
+
   async function handleToolCall(id, params) {
     const name = params?.name;
     if (!TOOLS.some(t => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}`);
@@ -646,12 +712,14 @@ export function createBridge({
         if (params?.clientInfo?.name) agentName = String(params.clientInfo.name).slice(0, 128);
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, prompts: {} },
           serverInfo: { name: 'pagehound', version: VERSION },
         });
-      case 'ping':       return isRequest && reply(id, {});
-      case 'tools/list': return reply(id, { tools: TOOLS });
-      case 'tools/call': return handleToolCall(id, params);
+      case 'ping':          return isRequest && reply(id, {});
+      case 'tools/list':    return reply(id, { tools: TOOLS });
+      case 'tools/call':    return handleToolCall(id, params);
+      case 'prompts/list':  return reply(id, { prompts: PROMPTS });
+      case 'prompts/get':   return handlePromptGet(id, params);
       default:
         if (isRequest) fail(id, -32601, `Method not found: ${method}`);   // notifications are ignored
     }

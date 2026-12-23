@@ -113,8 +113,11 @@ function loadCompleted(jsonlPath: string): Set<string> {
   const done = new Set<string>();
   if (!existsSync(jsonlPath)) return done;
   for (const line of readFileSync(jsonlPath, 'utf8').split('\n').filter(Boolean)) {
-    try { const { instance_id } = JSON.parse(line); if (instance_id) done.add(instance_id); }
-    catch { /* skip */ }
+    try {
+      const { instance_id, model_patch } = JSON.parse(line);
+      // Only skip if patch is non-empty — empty patches mean Codex timed out and should be retried
+      if (instance_id && model_patch && model_patch.trim()) done.add(instance_id);
+    } catch { /* skip */ }
   }
   return done;
 }

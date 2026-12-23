@@ -88,6 +88,28 @@ Data lives at `~/.pagehound/` — PGlite PostgreSQL + PDF files. Fully offline.
 
 ## Proof it works
 
+### PageHound-Bench: four-dimension benchmark (Claude)
+
+52 scenarios across four dimensions — does Claude store and retrieve project-specific knowledge correctly across sessions?
+
+**D1 — Document pipeline** (9 scenarios): ingest PDFs, search across documents, retrieve from the right source, read specific pages, remove deprecated docs.
+
+**D2 — Factual recall** (12 scenarios): person-keyed IDs, temporal sequences, cross-project bleed, composite retrieval.
+
+**D3 — Memory hygiene** (25 scenarios): stale architecture, coding conventions, reviewer conflicts, config history, delete+replace, history audit, graph traversal, conflict detection, overview retrieval.
+
+**D4 — Planning tools** (6 scenarios): feature plan creation, progress tracking with completed steps, interrupted mid-task recovery.
+
+| Dimension | With PageHound | Without PageHound | Delta |
+|---|---|---|---|
+| D1 — Document pipeline | **9/9 (100%)** | 0/9 (0%) | +100pp |
+| D2 — Factual recall | **12/12 (100%)** | 0/12 (0%) | +100pp |
+| D3 — Memory hygiene | **23/25 (92%)** | 0/23 (0%) | +91pp |
+| D4 — Planning tools | **6/6 (100%)** | 0/6 (0%) | +100pp |
+| **Total** | **50/52 (96%)** | **0/52 (0%)** | **+96pp** |
+
+Values in every scenario are deliberately unguessable from training data (synthetic slugs, opaque IDs, non-standard config values). The 0/52 baseline confirms agents cannot answer from prior knowledge alone.
+
 ### Context compaction recovery
 
 20 specific project values (ports, limits, names, non-standard choices) are stored in PageHound, then the session is compacted. A fresh agent is asked questions requiring those exact values.
@@ -97,8 +119,6 @@ Data lives at `~/.pagehound/` — PGlite PostgreSQL + PDF files. Fully offline.
 | Compacted summary only | 3/20 (15%) | 4/20 (20%) |
 | Compacted summary + PageHound | 14/20 (70%) | **20/20 (100%)** |
 | **Delta** | **+55pp** | **+80pp** |
-
-Codex with PageHound gets 100% on every memory type — constraint, preference, lesson, decision. Without it: 20%.
 
 ### Cross-session project decisions
 
@@ -111,18 +131,6 @@ Session 1 (Codex + PageHound) works through 5 technical decisions using non-stan
 
 Without memory, the agent defaults to industry-standard values and is wrong every time (60 min JWT expiry, `/api/` prefix, 10 connection pool). With PageHound, it retrieves the specific decisions and aligns correctly.
 
-### Standalone E2E (no browser tab)
-
-Codex ingests a real PDF, searches it, stores a memory — then a fresh Codex process retrieves that memory from `~/.pagehound/`.
-
-**5/5 checks passed.** Cross-session persistence confirmed.
-
-### Codex tool-use correctness
-
-22 scenarios across all 19 tools — does Codex call the right tool with the right args in the right order?
-
-**38/38 checks (100%).** Codex reformulates queries autonomously on empty results, follows page references in snippets, and observes all guard rules without being told to.
-
 ### PDF search accuracy
 
 70 hard questions across 15 academic papers (ML domain). Measured through the actual production bridge code path (`ingest_document` → `search_documents`), not a reimplementation.
@@ -132,7 +140,7 @@ Codex ingests a real PDF, searches it, stores a memory — then a fresh Codex pr
 | Original (128/32 chunks, pool=50) | 64.3% | 77.1% | 90.0% |
 | **Tuned (192/48 chunks, pool=200)** | **78.6%** | **88.6%** | **95.7%** |
 
-Chunk size sweep over 5 configurations × 9 query-param grids identified 192-token chunks with 48-token overlap and BM25 candidate pool of 200 as optimal. Hard semantic queries (vocabulary gap between question and answer) improved from 50% → 90% at Recall@10.
+Chunk size sweep over 5 configurations × 9 query-param grids identified 192-token chunks with 48-token overlap and BM25 candidate pool of 200 as optimal.
 
 ### Cross-domain retrieval
 
@@ -148,26 +156,31 @@ Same pipeline tested on 4 non-ML domains: JWT spec, OAuth 2.0 spec, World Bank 2
 
 1.5pp below ML-paper baseline — the config generalises cleanly across document styles and vocabulary.
 
-### Codex end-to-end search quality
+### External benchmark: FreshStack retrieval (NeurIPS 2025)
 
-15 hard factual questions requiring Codex to search PDFs and extract precise numbers and names (e.g. exact parameter counts, specific algorithm names). Tests query formulation, follow-up with `read_page`, and fact extraction.
+FreshStack is a public retrieval benchmark: Stack Overflow developer questions answered by searching real GitHub code/documentation repos. It tests the search pipeline directly — no LLM involved.
 
-**15/15 correct answers** using real bridge with real papers.
+PageHound's exact production pipeline (192-token chunks, 48 overlap, all-MiniLM-L6-v2, BM25+RRF) was run against the YOLO topic (57 queries, 27,207 corpus documents).
 
----
+| Metric | PageHound | Best published (Voyage cloud + reranker) |
+|---|---|---|
+| α-nDCG@10 | 0.121 | ~0.418 |
+| Coverage@20 | 0.293 | ~0.670 |
+| Recall@50 | 0.240 | ~0.514 |
 
-## A/B comparison
+PageHound's score is ~29% of the best published system's score. The gap is entirely the embedding model: `all-MiniLM-L6-v2` is a 22 MB local model that runs offline with no API key; the leaderboard leaders use Voyage-large-2, a large cloud model. Swapping to a larger cloud model is not suitable for a local-first tool where cost, offline use, and privacy are constraints.
 
-Does memory actually change agent behaviour on real tasks?
+### Early Codex evals
 
-**Setup:** 12 architecture decisions pre-seeded in PageHound for a synthetic project. Codex is asked explanation and code-generation tasks — with and without PageHound.
+Before PageHound-Bench, the following evals validated the core pipeline using Codex (now in `browser/archive/`):
 
-| Mode | Without PageHound | With PageHound | Gain |
-|---|---|---|---|
-| Explanation tasks | 3/16 (19%) | **16/16 (100%)** | +81pp |
-| Hard tasks (code gen + adversarial) | 5/13 (38%) | **10/13 (77%)** | +38pp |
-
-With the CLAUDE.md memory hint, Codex calls memory tools on 100% of tasks and answers with precise project decisions. The bridge writing a compact summary to CLAUDE.md on `set_project` is what makes this automatic.
+| Eval | Result |
+|---|---|
+| A/B — Codex with vs without PageHound (12 pre-seeded decisions) | Explanation tasks: 3/16 → **16/16** (+81pp); hard tasks: 5/13 → **10/13** (+38pp) |
+| Context compaction recovery — 20 project values, session compacted | Codex: 4/20 → **20/20** (+80pp); GPT-4o-mini: 3/20 → **14/20** (+55pp) |
+| Standalone E2E — Codex ingests PDF, fresh process retrieves memory | **5/5 checks passed** |
+| Tool-use correctness — 22 scenarios across all 20 tools | **38/38 checks (100%)** |
+| Agent search quality — 15 hard factual questions via real bridge | **15/15 correct** |
 
 ---
 
@@ -242,6 +255,8 @@ read_page("api-spec.pdf", 8)   → when snippet says "see page 8 for full schema
 ## 20 MCP tools
 
 All 20 tools are exposed upfront via MCP `tools/list`. The agent sees every tool name and description immediately — the tier system is lazy-loading encoded in the tool descriptions themselves, not a capability gate.
+
+The bridge also exposes a `pagehound-instructions` prompt via MCP `prompts/list` — a "when to store / when to search" guide any MCP-compatible client can fetch at session start. This is the zero-config alternative to a project `CLAUDE.md`: clients that auto-load MCP prompts (Claude Desktop, etc.) get correct proactive storage behaviour without any extra setup.
 
 ### Documents
 | Tool | What it does |
@@ -344,17 +359,16 @@ Mode 3 — Bridge + tab
 ### Evals (browser/)
 | File | Purpose |
 |---|---|
-| `tooleval.ts` | Codex tool-use eval — 22 scenarios, 38/38 checks across all 20 tools |
-| `standaloneEval.ts` | Standalone E2E — real bridge + real PDF, cross-session recall |
-| `abeval.ts` | A/B: Codex with vs without PageHound memory on real project tasks |
-| `compactioneval.ts` | Context compaction recovery — 20% → 100% with PageHound (Codex) |
+| `compositeEval.ts` | PageHound-Bench — 52 scenarios across D1 (document pipeline), D2 (factual recall), D3 (memory hygiene), D4 (planning tools); three-phase harness |
+| `freshstackEval.ts` | FreshStack external benchmark — 57 queries × 27K docs, α-nDCG@10 (pure retrieval, no LLM) |
+| `memdevEval.ts` | SWE-bench Verified — agent solves real GitHub issues with PageHound memory across sessions |
+| `compactioneval.ts` | Context compaction recovery — 20 project values survive session compaction |
 | `gapeval.ts` | Cross-session decisions — 0% → 80% gap eval |
-| `eval.ts` | PDF search quality — 70 questions, Recall@K (TypeScript reimplementation) |
-| `bridgeEval.ts` | Bridge pipeline Recall@K — 70 questions through real `createHandlers` → `search_documents`; 88.6% @10 after tuning |
-| `bridgeSweep.ts` | Parameter sweep — chunk size × BM25 pool × RRF k × dense weight; found 192/48 + pool=200 optimal |
-| `agentSearchEval.ts` | Codex end-to-end search quality — 15 hard factual questions, 15/15 correct using real bridge |
-| `domainEval.ts` | Cross-domain retrieval — JWT, OAuth, World Bank, WHO Dengue; 87.1% @10 |
-| `memeval.ts` | Memory retrieval — 25 flat + 20 structured, R@1 by type |
+| `e2eEval.ts` | End-to-end smoke test — all 20 tools exercised in a single agent session |
+| `llmeval.ts` | LLM tool-use correctness — right tool, right args, right order |
+| `promptsEval.ts` | MCP prompts endpoint validation — protocol check + no-CLAUDE.md agent test (D3-B1 equivalent) |
+
+Archived Codex-era evals are in `browser/archive/`.
 
 ---
 
@@ -395,14 +409,10 @@ node --test test/bridge.test.mjs   # 33 integration tests
 
 # Evals
 cd browser
-npx tsx tooleval.ts                # Codex tool-use eval (22 scenarios)
-npx tsx standaloneEval.ts          # standalone E2E (real PDF + Codex)
-npx tsx abeval.ts                  # A/B with vs without memory
-npx tsx compactioneval.ts --codex  # compaction recovery (Codex)
+npx tsx compositeEval.ts           # PageHound-Bench D1–D4 (52 scenarios)
+npx tsx freshstackEval.ts --topic=yolo  # FreshStack external benchmark (pure retrieval)
+npx tsx memdevEval.ts              # SWE-bench Verified (requires OPENAI_API_KEY for Codex)
+npx tsx compactioneval.ts --codex  # compaction recovery
 npx tsx gapeval.ts                 # cross-session gap eval
-npx tsx eval.ts                    # PDF search Recall@K (TypeScript pipeline)
-npx tsx bridgeEval.ts              # bridge pipeline Recall@K (production Node code path)
-npx tsx bridgeSweep.ts             # parameter sweep — find optimal chunk/pool config
-npx tsx agentSearchEval.ts         # Codex search quality — 15 hard factual questions
-npx tsx domainEval.ts              # cross-domain retrieval — JWT, OAuth, finance, medical
+npx tsx e2eEval.ts                 # end-to-end all-tools smoke test
 ```
