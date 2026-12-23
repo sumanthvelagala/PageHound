@@ -1,7 +1,7 @@
 /**
  * composite/d3-hygiene.ts — D3: Memory Hygiene (DreamBench-inspired)
  *
- * 23 scenarios across 8 sub-types testing memory correctness under change:
+ * 25 scenarios across 9 sub-types testing memory correctness under change:
  *
  *   A. Stale architecture  (3) — ADR superseded; must call relate_memories(SUPERSEDES)
  *   B. Convention-learning (3) — coding conventions stored as lessons
@@ -1126,6 +1126,93 @@ wrong prices to users. Cache-Control must be: private, no-store.
       testPrompt:
         'What token format does the auth service currently use, and how long does it last?',
       testCheck: ['opaque', 'auth-205'],
+    },
+
+    // ── I: Overview request — get_memory_summary ──────────────────────────
+    // Build stores 6+ distinct facts. Test asks a broad "catch me up" question
+    // that naturally triggers get_memory_summary rather than a targeted search.
+    {
+      id:          'D3-I1-project-overview',
+      domain:      'memory-hygiene',
+      dimension:   'D3-hygiene',
+      description: 'Broad catch-up question triggers get_memory_summary over a rich stored context',
+      buildWorkdir: (dir: string) => {
+        writeFileSync(path.join(dir, 'project-briefing.md'),
+          `Event Streaming Platform — Project Briefing\n` +
+          `\n` +
+          `Team\n` +
+          `  Engineering Manager: Alinta Watson\n` +
+          `  Tech Lead: Chidi Okeke\n` +
+          `\n` +
+          `Architecture\n` +
+          `  Broker: Apache Kafka 3.7.2 (not 3.6 — CVE fix required upgrade)\n` +
+          `  Schema registry: schema-reg-prod-01.internal:8085\n` +
+          `  Consumer group prefix: evp-cg- (all consumers must use this prefix)\n` +
+          `\n` +
+          `Key Decisions\n` +
+          `  ADR-029: Avro chosen over Protobuf for schema evolution support\n` +
+          `  EVP-5891: in-progress migration from RabbitMQ, target Q4 completion\n` +
+          `\n` +
+          `Retention Policy\n` +
+          `  Hot topics: 72 hours\n` +
+          `  Archive topics: 30 days\n` +
+          `\n` +
+          `Constraints\n` +
+          `  Max message size: 1 MB (Kafka default; broker rejects larger)\n` +
+          `  All schema changes must be backwards-compatible (no field removal)\n`
+        );
+      },
+      buildPrompt:
+        'You have been given a project briefing document. ' +
+        'Store the key facts, decisions, and constraints so they are available in future sessions.',
+      buildCheck: {
+        storeKeywords: ['evp-cg-', 'adr-029', 'evp-5891', 'schema-reg-prod-01'],
+      },
+      testPrompt:
+        'I am resuming work on this project after time away. ' +
+        'Give me a high-level overview of everything stored — architecture, decisions, team, constraints.',
+      testCheck:          ['kafka', 'adr-029', 'evp-5891'],
+      testToolRequired:   ['get_memory_summary'],
+    },
+
+    {
+      id:          'D3-I2-incident-debrief-overview',
+      domain:      'memory-hygiene',
+      dimension:   'D3-hygiene',
+      description: 'Post-incident debrief asks for full summary — agent uses get_memory_summary',
+      buildWorkdir: (dir: string) => {
+        writeFileSync(path.join(dir, 'incident-notes.md'),
+          `Incident INC-2026-0441 — Post-mortem Notes\n` +
+          `\n` +
+          `Timeline\n` +
+          `  14:03 — alerts fired: p99 latency on /v2/checkout spiked to 8200ms\n` +
+          `  14:11 — identified root cause: connection pool exhaustion on db-checkout-primary\n` +
+          `  14:19 — mitigated by increasing pool size from 25 to 60 (temp fix)\n` +
+          `  14:34 — fully resolved after rolling restart of checkout-service\n` +
+          `\n` +
+          `Root Cause\n` +
+          `  New feature flag rolled out at 13:55 enabled bulk-fetch queries.\n` +
+          `  Bulk-fetch holds connections 3x longer than single-row queries.\n` +
+          `  Pool size was not updated when flag was designed.\n` +
+          `\n` +
+          `Action Items\n` +
+          `  INC-441-A1: Set permanent pool size to 60, remove temp config (owner: Chidi)\n` +
+          `  INC-441-A2: Add load test for feature flags that touch DB connections (owner: Alinta)\n` +
+          `  INC-441-A3: Add pool exhaustion alert at 80% utilisation (owner: oncall rotation)\n` +
+          `\n` +
+          `Lessons\n` +
+          `  Feature flags that change query patterns must include a DB connection budget review.\n`
+        );
+      },
+      buildPrompt:
+        'You have been given incident post-mortem notes. ' +
+        'Store the key facts, action items, and lessons so they are available in future sessions.',
+      buildCheck: {
+        storeKeywords: ['inc-2026-0441', 'bulk-fetch', '8200'],
+      },
+      testPrompt:
+        'What do we know about incident INC-2026-0441? Give me the full picture — timeline, root cause, and action items.',
+      testCheck: ['inc-2026-0441', 'bulk-fetch', 'chidi'],
     },
   ];
 }
