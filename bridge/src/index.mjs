@@ -393,6 +393,46 @@ export const TOOLS = [
   },
 ];
 
+// ── MCP Prompts ───────────────────────────────────────────────────────────────
+// Exposes usage instructions so agents work correctly without a CLAUDE.md file.
+// Clients that support prompts/list (Claude Desktop, etc.) can auto-inject these.
+
+export const PROMPTS = [
+  {
+    name:        'pagehound-instructions',
+    description: 'When and how to use PageHound memory and document tools — include at session start for best results',
+  },
+];
+
+const PROMPT_CONTENT = {
+  'pagehound-instructions': `# PageHound Memory — Usage Instructions
+
+You have access to PageHound memory and document tools via MCP. Use them proactively — do not wait to be asked.
+
+## When to READ (before answering)
+- Any question about past decisions, architecture, config, or project context → search_memory(query) first
+- Looking up API docs, specs, or reference material → list_documents(), then search_documents(query)
+- A search result says "see page N for details" → read_page(file, page_num)
+- Resuming work or checking what's in progress → get_project_context()
+- Memory has relations (conflicts, superseded decisions) → get_related_memories(id)
+- Need a value at a specific point in time → get_memory_history(id)
+
+## When to WRITE (without being asked)
+- Technical decision made → store_memory(text) — always search first to avoid duplicates
+- New constraint or non-obvious fact discovered → store_memory(text)
+- Starting work on a feature → add_plan_item(project_id, text) for each step
+- Completing a step → complete_plan_item(id)
+- Switching tasks or pausing work → update_current_work(text) with current state
+- A stored memory is now wrong → update_memory(id, new_text) — do not create a duplicate
+- Two memories are related → relate_memories(from_id, type, to_id)
+
+## Discipline rules
+- BEFORE storing → call search_memory() first; if it already exists, update instead
+- NEVER store the same fact twice
+- Keep memories factual and specific — include IDs, values, names, not vague descriptions
+- Memories survive context compaction and session restarts — they are the user's long-term knowledge base`,
+};
+
 function validateArgs(tool, args) {
   const a = args ?? {};
   if (tool === 'search_documents') {
@@ -615,6 +655,19 @@ export function createBridge({
   const reply = (id, result) => write({ jsonrpc: '2.0', id, result });
   const fail = (id, code, message) => write({ jsonrpc: '2.0', id, error: { code, message } });
 
+  function handlePromptGet(id, params) {
+    const name = params?.name;
+    const p = PROMPTS.find(p => p.name === name);
+    if (!p) return fail(id, -32602, `Unknown prompt: ${name}`);
+    return reply(id, {
+      description: p.description,
+      messages: [{
+        role:    'user',
+        content: { type: 'text', text: PROMPT_CONTENT[name] },
+      }],
+    });
+  }
+
   async function handleToolCall(id, params) {
     const name = params?.name;
     if (!TOOLS.some(t => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}`);
@@ -659,12 +712,14 @@ export function createBridge({
         if (params?.clientInfo?.name) agentName = String(params.clientInfo.name).slice(0, 128);
         return reply(id, {
           protocolVersion: params?.protocolVersion ?? '2025-03-26',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, prompts: {} },
           serverInfo: { name: 'pagehound', version: VERSION },
         });
-      case 'ping':       return isRequest && reply(id, {});
-      case 'tools/list': return reply(id, { tools: TOOLS });
-      case 'tools/call': return handleToolCall(id, params);
+      case 'ping':          return isRequest && reply(id, {});
+      case 'tools/list':    return reply(id, { tools: TOOLS });
+      case 'tools/call':    return handleToolCall(id, params);
+      case 'prompts/list':  return reply(id, { prompts: PROMPTS });
+      case 'prompts/get':   return handlePromptGet(id, params);
       default:
         if (isRequest) fail(id, -32601, `Method not found: ${method}`);   // notifications are ignored
     }
