@@ -88,21 +88,27 @@ Data lives at `~/.pagehound/` — PGlite PostgreSQL + PDF files. Fully offline.
 
 ## Proof it works
 
-### PageHound-Bench: memory hygiene + factual recall (Claude)
+### PageHound-Bench: four-dimension benchmark (Claude)
 
-33 scenarios across two dimensions — does Claude store and retrieve project-specific knowledge correctly across sessions?
+45 scenarios across four dimensions — does Claude store and retrieve project-specific knowledge correctly across sessions?
+
+**D1 — Document pipeline** (6 scenarios): ingest PDFs, search across documents, retrieve from the right source, remove deprecated docs.
 
 **D2 — Factual recall** (12 scenarios): person-keyed IDs, temporal sequences, cross-project bleed, composite retrieval.
 
 **D3 — Memory hygiene** (21 scenarios): stale architecture, coding conventions, reviewer conflicts, config history, delete+replace, history audit, graph traversal.
 
-| Condition | Score |
-|---|---|
-| With PageHound (retrieval phase) | **28/33 (85%)** |
-| Without PageHound (no MCP) | **0/33 (0%)** |
-| **Delta** | **+85pp** |
+**D4 — Planning tools** (6 scenarios): feature plan creation, progress tracking with completed steps, interrupted mid-task recovery.
 
-Values in every scenario are deliberately unguessable from training data (synthetic ticket IDs, internal names, non-standard config values). The 0/33 baseline confirms agents cannot answer from prior knowledge alone.
+| Dimension | With PageHound | Without PageHound | Delta |
+|---|---|---|---|
+| D1 — Document pipeline | **6/6 (100%)** | 0/6 (0%) | +100pp |
+| D2 — Factual recall | **9/12 (75%)** | 0/12 (0%) | +75pp |
+| D3 — Memory hygiene | **19/21 (90%)** | 0/21 (0%) | +90pp |
+| D4 — Planning tools | **6/6 (100%)** | 0/6 (0%) | +100pp |
+| **Total** | **40/45 (89%)** | **0/45 (0%)** | **+89pp** |
+
+Values in every scenario are deliberately unguessable from training data (synthetic slugs, opaque IDs, non-standard config values). The 0/45 baseline confirms agents cannot answer from prior knowledge alone.
 
 ### Context compaction recovery
 
@@ -351,7 +357,7 @@ Mode 3 — Bridge + tab
 ### Evals (browser/)
 | File | Purpose |
 |---|---|
-| `compositeEval.ts` | PageHound-Bench — 33 scenarios across D2 (factual recall) and D3 (memory hygiene); three-phase harness |
+| `compositeEval.ts` | PageHound-Bench — 45 scenarios across D1 (document pipeline), D2 (factual recall), D3 (memory hygiene), D4 (planning tools); three-phase harness |
 | `freshstackEval.ts` | FreshStack external benchmark — 57 queries × 27K docs, α-nDCG@10 (pure retrieval, no LLM) |
 | `memdevEval.ts` | SWE-bench Verified — agent solves real GitHub issues with PageHound memory across sessions |
 | `compactioneval.ts` | Context compaction recovery — 20 project values survive session compaction |

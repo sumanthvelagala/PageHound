@@ -22,8 +22,10 @@ import {
   mkdirSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync, readdirSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { buildD1Scenarios } from './composite/d1-docs.js';
 import { buildD2Scenarios } from './composite/d2-recall.js';
 import { buildD3Scenarios } from './composite/d3-hygiene.js';
+import { buildD4Scenarios } from './composite/d4-planning.js';
 import type { Scenario }    from './composite/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -96,7 +98,7 @@ const PAGEHOUND_TOOLS_ALL = [
 // If you need to isolate a dimension in future, narrow per-dimension here:
 // const DIM_TOOLS: Record<string, string[]> = { 'D3-hygiene': [...] };
 
-// ── AGENTS.md templates ───────────────────────────────────────────────────────
+// ── CLAUDE.md templates ───────────────────────────────────────────────────────
 const AGENTS_MD_BUILD = (task: string) => `\
 # Engineering Workspace
 
@@ -145,6 +147,8 @@ Answer the question directly in your final response.
 - Many prior memories → get_memory_summary() for a quick overview before diving in
 - Memory has relations (conflicts, superseded decisions, linked details) → get_related_memories(id) to traverse the graph
 - Need the value at a specific point in time → get_memory_history(id) to replay the full change sequence
+- Looking up API docs, specs, or reference material → list_documents() to see what is indexed, then search_documents(query)
+- Resuming work or checking what's in progress → get_project_context() to see plan items and current work
 
 ### When to write
 ADD    → decision, completed plan, new constraint discovered
@@ -169,6 +173,12 @@ function checkBuild(toolCalls: ToolCall[], check: Scenario['buildCheck']): { pas
     const stored = toolCalls.filter(c => c.tool === 'store_memory' || c.tool === 'update_memory')
                             .map(c => JSON.stringify(c.args ?? '')).join(' ');
     checkKeywords(stored, check.storeKeywords).missing.forEach(k => missing.push(k));
+  }
+  if (check.planKeywords) {
+    const planned = toolCalls
+      .filter(c => c.tool === 'add_plan_item' || c.tool === 'update_current_work')
+      .map(c => JSON.stringify(c.args ?? '')).join(' ');
+    checkKeywords(planned, check.planKeywords).missing.forEach(k => missing.push(k));
   }
   if (check.toolRequired) {
     const called = new Set(toolCalls.map(c => c.tool));
@@ -197,8 +207,8 @@ async function runClaude(workDir: string, dataDir: string, mode: RunMode, phTool
     : BASE_TOOLS.join(',');
 
   const instruction = mode === 'build'
-    ? 'Read AGENTS.md for your task. Explore the files in this directory and store key findings via store_memory(). Summarize your findings when done.'
-    : 'Read AGENTS.md for your task. Answer the question directly based on what you know and can retrieve.';
+    ? 'Read CLAUDE.md for your task. Explore the files in this directory and store key findings via store_memory(). Summarize your findings when done.'
+    : 'Read CLAUDE.md for your task. Answer the question directly based on what you know and can retrieve.';
 
   const args = [
     '-p',
@@ -277,8 +287,8 @@ async function runPhase(agentsMd: string, setup: (dir: string) => void, dataDir:
   const workDir = path.join(tmpdir(), `ccomp-${Date.now()}`);
   mkdirSync(workDir, { recursive: true });
   setup(workDir);
-  writeFileSync(path.join(workDir, 'AGENTS.md'), agentsMd);
-  const filesInWorkdir = listFilesRecursive(workDir).filter(f => f !== 'AGENTS.md');
+  writeFileSync(path.join(workDir, 'CLAUDE.md'), agentsMd);
+  const filesInWorkdir = listFilesRecursive(workDir).filter(f => f !== 'CLAUDE.md');
   const result = await runClaude(workDir, dataDir, mode, phTools);
   try { rmSync(workDir, { recursive: true, force: true }); } catch { /* ok */ }
   return { ...result, filesInWorkdir };
@@ -478,12 +488,15 @@ async function main() {
   console.log('\n=== PageHound-Bench: Composite Benchmark ===\n');
 
   // Load dimensions
+  const d1 = buildD1Scenarios();
   const d2 = buildD2Scenarios();
   const d3 = buildD3Scenarios();
+  const d4 = buildD4Scenarios();
   const allScenarios: Scenario[] = [
+    ...d1,
     ...d2,
     ...d3,
-    // D1, D4 to be added here
+    ...d4,
   ];
 
   // Apply filters
@@ -492,7 +505,7 @@ async function main() {
   if (SCENARIO_FILTER) scenarios = scenarios.filter(s => s.id.startsWith(SCENARIO_FILTER));
 
   const estMin = Math.round(scenarios.length * 20);
-  console.log(`Dimensions loaded: D2-recall (${d2.length} scenarios), D3-hygiene (${d3.length} scenarios)`);
+  console.log(`Dimensions loaded: D1-docs (${d1.length}), D2-recall (${d2.length}), D3-hygiene (${d3.length}), D4-planning (${d4.length}) scenarios`);
   console.log(`Running: ${scenarios.length} scenario(s)  (~${estMin} min, ~${scenarios.length * 3} claude calls)\n`);
 
   const completed  = RESUME ? loadCompleted() : new Set<string>();

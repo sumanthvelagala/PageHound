@@ -14,7 +14,8 @@ export interface Scenario {
   buildWorkdir: (dir: string) => void;
   buildPrompt:  string;
   buildCheck: {
-    storeKeywords?: string[];
+    storeKeywords?: string[];   // checked against store_memory + update_memory args
+    planKeywords?:  string[];   // checked against add_plan_item + update_current_work args
     toolRequired?:  string[];
   };
   testPrompt:         string;
