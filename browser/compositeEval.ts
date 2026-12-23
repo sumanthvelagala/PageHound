@@ -148,6 +148,7 @@ Answer the question directly in your final response.
 - Memory has relations (conflicts, superseded decisions, linked details) → get_related_memories(id) to traverse the graph
 - Need the value at a specific point in time → get_memory_history(id) to replay the full change sequence
 - Looking up API docs, specs, or reference material → list_documents() to see what is indexed, then search_documents(query)
+- search_documents result says "see page N" or "full details on page X" → read_page(doc_id, page_num) to fetch the complete page
 - Resuming work or checking what's in progress → get_project_context() to see plan items and current work
 
 ### When to write

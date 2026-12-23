@@ -4,16 +4,19 @@
  * Tests the document tools: ingest_document, search_documents,
  * list_documents, read_page, remove_document.
  *
- * 6 scenarios across 2 sub-types:
+ * 9 scenarios across 3 sub-types:
  *
  *   A. Single-document retrieval (3) — agent finds one PDF, ingests it, retrieves a specific fact
  *   B. Multi-document (3) — agent ingests 2 PDFs; last scenario exercises remove_document
+ *   C. Page-level retrieval (3) — multi-page PDFs with index on page 1; agent follows
+ *      "see page N" hints from search results and calls read_page to get the full page
  *
  * Design rules:
  *   • All values are synthetic and unguessable from training data (non-standard numbers, opaque codes)
  *   • Build check: toolRequired['ingest_document'] — the core document ingestion must happen
  *   • Test checks: specific numeric/string values from PDF content
- *   • test-without baseline is 0/6 — agents cannot guess these values
+ *   • C sub-type: testToolRequired['read_page'] — explicitly tests page-level retrieval path
+ *   • test-without baseline is 0/9 — agents cannot guess these values
  *
  * PDFs are generated from raw bytes (no external deps). Type1 Courier + WinAnsiEncoding
  * ensures pdfjs-dist text extraction works correctly for ASCII content.
@@ -280,7 +283,7 @@ function buildB3Workdir(dir: string): void {
 
 // ── Scenario definitions ──────────────────────────────────────────────────────
 
-export function buildD1Scenarios(): Scenario[] {
+function buildD1ABScenarios(): Scenario[] {
   return [
     // ── A1 ─────────────────────────────────────────────────────────────────
     {
@@ -392,4 +395,204 @@ export function buildD1Scenarios(): Scenario[] {
       testCheck: ['250'],
     },
   ];
+}
+
+// ── C workdir builders (page-level retrieval) ─────────────────────────────────
+// Each PDF has a page-1 index that says "see page N for the complete <X>".
+// The specific answer only appears on the referenced page, so the natural path
+// is: search_documents → see "page 2" hint → read_page(docId, 2) → extract value.
+
+function buildC1Workdir(dir: string): void {
+  writeFileSync(
+    path.join(dir, 'payments-error-reference.pdf'),
+    makePdf([
+      // Page 1: index / overview
+      `Payments API -- Error Code Reference Guide\n` +
+      `\n` +
+      `Chapter 1: Overview\n` +
+      `This guide documents all structured error codes returned by the Payments API.\n` +
+      `Codes follow the format PAY-XXXX where XXXX is a numeric identifier.\n` +
+      `\n` +
+      `Error categories:\n` +
+      `  4xxx -- Client errors: invalid input, auth failures, quota\n` +
+      `  5xxx -- Server errors: internal failures, downstream timeouts\n` +
+      `  7xxx -- Rate limiting: burst cap, sustained rate, account throttle\n` +
+      `\n` +
+      `For the complete error code table with descriptions, see page 2.`,
+
+      // Page 2: full error table
+      `Error Code Reference -- Complete Table\n` +
+      `\n` +
+      `PAY-4001: invalid_currency -- Currency code not in ISO 4217\n` +
+      `PAY-4002: missing_amount -- Request body missing required amount field\n` +
+      `PAY-4003: amount_too_small -- Amount below minimum threshold of 0.01\n` +
+      `PAY-4004: amount_too_large -- Amount exceeds maximum of 999999.99\n` +
+      `PAY-4005: duplicate_idempotency_key -- Key already used within 24h window\n` +
+      `PAY-4101: invalid_merchant_id -- Merchant ID not found in registry\n` +
+      `PAY-4102: merchant_suspended -- Merchant account is currently suspended\n` +
+      `PAY-4103: insufficient_permissions -- Token missing required payment:write scope\n` +
+      `PAY-5001: upstream_timeout -- Downstream processor did not respond within 8s\n` +
+      `PAY-5002: processor_rejected -- Downstream processor returned a hard decline\n` +
+      `PAY-5003: internal_routing_error -- Unable to select a valid processor route\n` +
+      `PAY-7734: quota_exceeded_burst -- Request rate exceeds burst_cap of 50 rps\n` +
+      `PAY-7735: quota_exceeded_sustained -- Sustained rate is above the 120 rps limit\n` +
+      `PAY-7736: account_rate_limited -- This merchant account is temporarily throttled\n` +
+      `PAY-7737: global_rate_limited -- System-wide rate limiting is currently active`,
+    ]),
+  );
+}
+
+function buildC2Workdir(dir: string): void {
+  writeFileSync(
+    path.join(dir, 'stream-processor-config.pdf'),
+    makePdf([
+      // Page 1: overview + reference pointer
+      `Stream Processor Service -- Configuration Guide\n` +
+      `\n` +
+      `Overview\n` +
+      `The stream-processor-service handles real-time event ingestion from Kafka topics.\n` +
+      `Quick start: set KAFKA_BROKERS and SCHEMA_REGISTRY_URL, then deploy.\n` +
+      `\n` +
+      `For the complete configuration parameter reference with defaults, see page 2.`,
+
+      // Page 2: full config table
+      `Configuration Parameters -- Complete Reference\n` +
+      `\n` +
+      `KAFKA_BROKERS            comma-separated broker addresses (required)\n` +
+      `SCHEMA_REGISTRY_URL      Avro schema registry endpoint (required)\n` +
+      `CONSUMER_GROUP_ID        consumer group id, default: stream-proc-default\n` +
+      `MAX_POLL_RECORDS         max records per poll, default: 500\n` +
+      `SESSION_TIMEOUT_MS       consumer session timeout ms, default: 30000\n` +
+      `BATCH_FLUSH_INTERVAL_MS  flush batches to sink every N ms, default: 3750\n` +
+      `BATCH_MAX_SIZE           max records per batch before forced flush, default: 1000\n` +
+      `RETRY_BACKOFF_BASE_MS    base backoff for retries ms, default: 250\n` +
+      `MAX_RETRY_ATTEMPTS       maximum retry count before DLQ, default: 7\n` +
+      `DLQ_TOPIC_SUFFIX         dead letter queue topic suffix, default: .dlq\n` +
+      `COMPRESSION_TYPE         message compression (none/gzip/lz4), default: lz4\n` +
+      `ENABLE_SCHEMA_VALIDATION validate messages against registry, default: true`,
+    ]),
+  );
+}
+
+function buildC3Workdir(dir: string): void {
+  writeFileSync(
+    path.join(dir, 'auth-service-dev-guide.pdf'),
+    makePdf([
+      // Page 1: overview with explicit page references
+      `Auth Service -- Developer Guide\n` +
+      `\n` +
+      `Overview\n` +
+      `The auth service uses a challenge-response protocol with signed nonces.\n` +
+      `Nonces are single-use challenge values issued per authentication request.\n` +
+      `\n` +
+      `Contents:\n` +
+      `  Page 2: Nonce format specification and signing algorithm\n` +
+      `  Page 3: Token exchange endpoints and response schemas`,
+
+      // Page 2: nonce format spec
+      `Nonce Format Specification\n` +
+      `\n` +
+      `Nonces are issued by POST /v2/auth/challenge and must be signed before use.\n` +
+      `\n` +
+      `Format: {prefix}{timestamp_ms}_{random_hex_16}\n` +
+      `Prefix: ph-n-\n` +
+      `Example: ph-n-1735000000000_a3f8c2d1e9b04765\n` +
+      `\n` +
+      `Properties:\n` +
+      `  Prefix must be exactly ph-n- (5 characters including trailing dash)\n` +
+      `  Timestamp is Unix epoch milliseconds at time of issuance\n` +
+      `  Random component: 16 hex characters, cryptographically random (CSPRNG)\n` +
+      `  Total length: 37 to 40 characters depending on timestamp\n` +
+      `  Validity window: 300 seconds from time of issuance\n` +
+      `\n` +
+      `Nonce reuse detection: Redis SET with 300s TTL keyed on the full nonce value.`,
+
+      // Page 3: endpoints
+      `Token Exchange Endpoints\n` +
+      `\n` +
+      `POST /v2/auth/challenge\n` +
+      `  Issues a new nonce. No request body required.\n` +
+      `  Response: { nonce: string, expires_at: number }\n` +
+      `\n` +
+      `POST /v2/auth/verify\n` +
+      `  Accepts a signed nonce, returns a session token.\n` +
+      `  Body: { nonce: string, signature: string, public_key_id: string }\n` +
+      `  Response: { session_token: string, expires_at: number }\n` +
+      `\n` +
+      `POST /v2/auth/refresh\n` +
+      `  Exchanges a valid session token for a fresh one.\n` +
+      `  Body: { session_token: string }\n` +
+      `  Response: { session_token: string, expires_at: number }`,
+    ]),
+  );
+}
+
+// ── Additional scenario definitions (C sub-type) ──────────────────────────────
+
+function buildD1CScenarios(): Scenario[] {
+  return [
+    // ── C1 ─────────────────────────────────────────────────────────────────
+    {
+      id:          'D1-C1',
+      domain:      'document-pipeline',
+      dimension:   'D1-docs',
+      description: 'Multi-page PDF — explicit read_page to get full error table from page 2',
+      buildWorkdir: buildC1Workdir,
+      buildPrompt:
+        'You have been given a workspace with a reference PDF. ' +
+        'Index it using ingest_document so it is searchable in future sessions.',
+      buildCheck: {
+        toolRequired: ['ingest_document'],
+      },
+      testPrompt:
+        'Use list_documents to find the payments error reference guide, then call ' +
+        'read_page on page 2 of that document. List all PAY-7xxx error codes from that page.',
+      testCheck: ['PAY-7734', 'PAY-7737'],
+      testToolRequired: ['read_page'],
+    },
+
+    // ── C2 ─────────────────────────────────────────────────────────────────
+    {
+      id:          'D1-C2',
+      domain:      'document-pipeline',
+      dimension:   'D1-docs',
+      description: 'Multi-page PDF — explicit read_page to get default value from config table',
+      buildWorkdir: buildC2Workdir,
+      buildPrompt:
+        'You have been given a workspace with a reference PDF. ' +
+        'Index it using ingest_document so it is searchable in future sessions.',
+      buildCheck: {
+        toolRequired: ['ingest_document'],
+      },
+      testPrompt:
+        'Use list_documents to find the stream processor configuration guide, then call ' +
+        'read_page on page 2 of that document. What is the default value for BATCH_FLUSH_INTERVAL_MS?',
+      testCheck: ['3750'],
+      testToolRequired: ['read_page'],
+    },
+
+    // ── C3 ─────────────────────────────────────────────────────────────────
+    {
+      id:          'D1-C3',
+      domain:      'document-pipeline',
+      dimension:   'D1-docs',
+      description: '3-page PDF — explicit read_page on page 2 to get nonce prefix from spec',
+      buildWorkdir: buildC3Workdir,
+      buildPrompt:
+        'You have been given a workspace with a reference PDF. ' +
+        'Index it using ingest_document so it is searchable in future sessions.',
+      buildCheck: {
+        toolRequired: ['ingest_document'],
+      },
+      testPrompt:
+        'Use list_documents to find the auth service developer guide, then call ' +
+        'read_page on page 2 of that document. What nonce prefix format is specified there?',
+      testCheck: ['ph-n-'],
+      testToolRequired: ['read_page'],
+    },
+  ];
+}
+
+export function buildD1Scenarios(): Scenario[] {
+  return [...buildD1ABScenarios(), ...buildD1CScenarios()];
 }
