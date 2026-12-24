@@ -171,6 +171,79 @@ pub fn run() {
         .expect("error while running PageHound");
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::TempDir;
+
+    fn make_state(dir: &TempDir) -> DaemonState {
+        let socket = dir.path().join("bridge.sock");
+        DaemonState {
+            child: None,
+            socket_path: socket,
+            data_dir: dir.path().to_path_buf(),
+        }
+    }
+
+    #[test]
+    fn is_running_false_when_no_ready_file() {
+        let dir = TempDir::new().unwrap();
+        let s = make_state(&dir);
+        assert!(!s.is_running());
+    }
+
+    #[test]
+    fn is_running_false_when_ready_exists_but_no_socket() {
+        let dir = TempDir::new().unwrap();
+        let s = make_state(&dir);
+        // Write .ready file but no actual socket
+        let ready = s.socket_path.with_extension("sock.ready");
+        fs::write(&ready, "12345").unwrap();
+        // No real socket listener → connect fails → is_running = false
+        assert!(!s.is_running());
+    }
+
+    #[test]
+    fn stop_cleans_up_files() {
+        let dir = TempDir::new().unwrap();
+        let mut s = make_state(&dir);
+        // Create fake socket + ready files
+        fs::write(&s.socket_path, "").unwrap();
+        let ready = s.socket_path.with_extension("sock.ready");
+        fs::write(&ready, "99999").unwrap();
+
+        s.stop();
+
+        assert!(!s.socket_path.exists(), "socket file should be removed");
+        assert!(!ready.exists(), "ready file should be removed");
+    }
+
+    #[test]
+    fn stop_is_idempotent_with_no_child() {
+        let dir = TempDir::new().unwrap();
+        let mut s = make_state(&dir);
+        // No child process, no files — should not panic
+        s.stop();
+        s.stop();
+    }
+
+    #[test]
+    fn start_fails_gracefully_with_missing_binary() {
+        let dir = TempDir::new().unwrap();
+        let mut s = make_state(&dir);
+        let missing = dir.path().join("nonexistent-binary");
+        let err = s.start(&missing).unwrap_err();
+        assert!(err.contains("failed to start daemon"), "got: {err}");
+    }
+
+    #[test]
+    fn pagehound_dir_contains_pagehound() {
+        let dir = pagehound_dir();
+        assert!(dir.to_string_lossy().contains(".pagehound"));
+    }
+}
+
 fn handle_menu(app: &AppHandle, state: &SharedState, daemon_bin: &PathBuf, id: &str) {
     match id {
         "open" => {

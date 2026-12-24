@@ -2416,6 +2416,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-log",
  "tauri-plugin-opener",
+ "tempfile",
 ]
 
 [[package]]
