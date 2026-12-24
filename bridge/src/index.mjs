@@ -64,9 +64,12 @@ function serveStatic(req, res, serveDir) {
   }
 }
 
-const { version: VERSION } = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-);
+let VERSION = '0.3.0';
+try {
+  ({ version: VERSION } = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  ));
+} catch { /* running as compiled binary — use hardcoded version */ }
 
 export const DEFAULT_PORT = 9334;
 export const DEFAULT_ORIGINS = [
