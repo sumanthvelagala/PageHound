@@ -540,6 +540,91 @@ function summarise(tool, args) {
   }
 }
 
+/**
+ * createMcpSession — handle one MCP connection over arbitrary input/output streams.
+ *
+ * Used by daemon.mjs to handle each socket connection independently.
+ * `callTool(name, args, agent)` is called for every tools/call request.
+ */
+export function createMcpSession(input, output, {
+  callTool,
+  claudeMdDir  = process.cwd(),
+  toolCallLog  = null,
+  maxResultChars = 60_000,
+  log          = (...a) => console.error('[pagehound]', ...a),
+} = {}) {
+  let agentName = 'agent';
+
+  const write = obj => output.write(JSON.stringify(obj) + '\n');
+  const reply = (id, result) => write({ jsonrpc: '2.0', id, result });
+  const fail  = (id, code, message) => write({ jsonrpc: '2.0', id, error: { code, message } });
+
+  function handlePromptGetInner(id, params) {
+    const name = params?.name;
+    const p = PROMPTS.find(p => p.name === name);
+    if (!p) return fail(id, -32602, `Unknown prompt: ${name}`);
+    return reply(id, {
+      description: p.description,
+      messages: [{ role: 'user', content: { type: 'text', text: PROMPT_CONTENT[name] } }],
+    });
+  }
+
+  async function handleToolCallInner(id, params) {
+    const name = params?.name;
+    if (!TOOLS.some(t => t.name === name)) return fail(id, -32602, `Unknown tool: ${name}`);
+    const bad = validateArgs(name, params.arguments);
+    if (bad) return reply(id, { isError: true, content: [{ type: 'text', text: `Invalid arguments: ${bad}` }] });
+    if (toolCallLog) {
+      try { appendFileSync(toolCallLog, JSON.stringify({ ts: new Date().toISOString(), agent: agentName, tool: name, args: params.arguments }) + '\n'); }
+      catch { /* ignore log errors */ }
+    }
+    try {
+      const result = await callTool(name, params.arguments, agentName);
+      if ((name === 'set_project' || name === 'update_current_work') &&
+          typeof result?.claudeMdBlock === 'string' && result.claudeMdBlock) {
+        try { writeClaudeMdBlock(result.claudeMdBlock, claudeMdDir); }
+        catch (err) { log('CLAUDE.md write failed:', err.message); }
+      }
+      let text = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
+      if (text.length > maxResultChars) text = text.slice(0, maxResultChars) + '\n…[truncated]';
+      reply(id, { content: [{ type: 'text', text }] });
+    } catch (err) {
+      reply(id, { isError: true, content: [{ type: 'text', text: err.message }] });
+    }
+  }
+
+  const rl = readline.createInterface({ input, crlfDelay: Infinity });
+  rl.on('line', line => {
+    if (!line.trim()) return;
+    let msg;
+    try { msg = JSON.parse(line); } catch { return fail(null, -32700, 'Parse error'); }
+    const { id, method, params } = msg;
+    const isRequest = id !== undefined && id !== null;
+    switch (method) {
+      case 'initialize':
+        if (params?.clientInfo?.name) agentName = String(params.clientInfo.name).slice(0, 128);
+        return reply(id, {
+          protocolVersion: params?.protocolVersion ?? '2025-03-26',
+          capabilities: { tools: {}, prompts: {} },
+          serverInfo: { name: 'pagehound', version: VERSION },
+        });
+      case 'ping':          return isRequest && reply(id, {});
+      case 'tools/list':    return reply(id, { tools: TOOLS });
+      case 'tools/call':    return handleToolCallInner(id, params);
+      case 'prompts/list':  return reply(id, { prompts: PROMPTS });
+      case 'prompts/get':   return handlePromptGetInner(id, params);
+      default:
+        if (isRequest) fail(id, -32601, `Method not found: ${method}`);
+    }
+  });
+
+  const session = {
+    closed: new Promise(resolve => rl.once('close', resolve)),
+    close() { rl.close(); },
+  };
+  return { session };
+}
+
 export function createBridge({
   port = DEFAULT_PORT,
   host = '127.0.0.1',

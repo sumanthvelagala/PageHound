@@ -221,8 +221,9 @@
     <h3>AI agent (MCP bridge)</h3>
     <p>If you use PageHound with an AI agent (Claude Code, Codex, Cursor, Windsurf, or any MCP-compatible client) via the <code>pagehound</code> npm package:</p>
     <ul>
-      <li>The bridge is a local Node.js process that listens only on <code>127.0.0.1</code> (localhost). It is not accessible from the internet.</li>
-      <li>When running in standalone mode (no browser tab), all data — PDFs, chunks, embeddings, and memories — is stored exclusively in <code>~/.pagehound/</code> on your local machine. Nothing is transmitted externally.</li>
+      <li>The bridge runs as a local Node.js process. It communicates via a Unix domain socket (<code>~/.pagehound/bridge.sock</code>), which is accessible only to your own user account on this machine — not via the network or the internet.</li>
+      <li>All data — PDFs, chunks, embeddings, and memories — is stored exclusively in <code>~/.pagehound/</code> on your local machine. Nothing is transmitted externally.</li>
+      <li>When multiple agent sessions are open (e.g. two Claude windows), they share the same <code>~/.pagehound/</code> store via a single background daemon process. All sessions run under your user account; no other users on the machine can access this data.</li>
       <li>Your agent's queries and document/memory content travel only between processes on your own machine: agent ↔ bridge ↔ local storage. PageHound does not transmit this data externally.</li>
       <li>What your AI agent does with query results — for example, sending them to its own cloud API — is governed by that agent's privacy policy, not ours. If you are concerned about confidential documents, review your agent's data handling before connecting it to PageHound.</li>
     </ul>

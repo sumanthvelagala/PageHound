@@ -218,9 +218,11 @@ ingest_document("/path/to/stripe-api.pdf")   ← indexes into ~/.pagehound/
 search_documents("webhook verification")     ← works across all future sessions
 ```
 
-**Data dir:** `~/.pagehound/` by default. Override with `PAGEHOUND_DATA_DIR=/your/path` (or legacy `PDF_SEARCH_DATA_DIR`).
+**Data dir:** `~/.pagehound/` by default. Override with `PAGEHOUND_DATA_DIR=/your/path`.
 
-**Ports:** Bridge listens on `ws://127.0.0.1:9334`. Override with `--port 9335`.
+**Shared sessions:** `npx pagehound` starts an always-on daemon (`~/.pagehound/bridge.sock`) so all Claude windows share one memory store. The daemon auto-starts on first use. For isolated per-session mode (used by evals): `npx pagehound-solo`.
+
+**Socket path:** `~/.pagehound/bridge.sock` by default. Override with `PAGEHOUND_SOCKET=/your/path.sock`.
 
 ---
 
@@ -331,10 +333,12 @@ Mode 3 — Bridge + tab
 ### bridge/src/
 | File | Purpose |
 |---|---|
-| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio), all 20 tool definitions, CLAUDE.md write, `localHandlers` fallback |
-| `cli.mjs` | Entry point — `--port`, `--origin`, `PDF_SEARCH_DATA_DIR` |
+| `index.mjs` | MCP protocol (JSON-RPC 2.0 over stdio), all 20 tool definitions, CLAUDE.md write, `createMcpSession` |
+| `proxy.mjs` | Default entry point — stdio↔socket relay, auto-starts daemon, shared sessions |
+| `daemon.mjs` | Always-on bridge daemon — Unix socket listener, one shared PGlite instance |
+| `cli.mjs` | Isolated per-session entry point (used by evals) — `--port`, `--origin` |
 | `ws.mjs` | Zero-dependency RFC 6455 WebSocket server |
-| `nodeHandlers.mjs` | Standalone dispatcher — all 19 tools, in-memory embedding + BM25 caches |
+| `nodeHandlers.mjs` | Standalone dispatcher — all 20 tools, in-memory embedding + BM25 caches |
 | `nodeStore.mjs` | PGlite Node backend — memories, projects, documents, relations |
 | `nodeSearch.mjs` | PDF extraction, chunking, Transformers.js embedding, Orama BM25, hybrid RRF |
 
@@ -404,7 +408,8 @@ npm run test:e2e                   # 41 Playwright E2E tests
 
 # Bridge
 cd bridge && npm install
-node src/cli.mjs                   # standalone on :9334
+node src/proxy.mjs                 # shared daemon mode (default)
+node src/cli.mjs                   # isolated per-session mode
 node --test test/bridge.test.mjs   # 33 integration tests
 
 # Evals
