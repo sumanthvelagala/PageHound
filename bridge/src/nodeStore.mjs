@@ -362,13 +362,21 @@ export async function dbCompletePlanItem(db, id) {
   await db.query(`UPDATE memories SET completed_at = $1 WHERE id = $2`, [Date.now(), id]);
 }
 
+// Map get_project_context type aliases to the actual DB type(s) they cover.
+const TYPE_ALIASES = {
+  architecture: ['architecture', 'architectural_decision'],
+  decision:     ['decision', 'architectural_decision'],
+};
+
 export async function dbGetProjectContext(db, projectId, type) {
   if (type) {
+    const dbTypes = TYPE_ALIASES[type] ?? [type];
+    const placeholders = dbTypes.map((_, i) => `$${i + 2}`).join(', ');
     const { rows } = await db.query(
       `SELECT id, text, tags, created_at, type, completed_at, parent_id
-       FROM memories WHERE project_id = $1 AND type = $2
+       FROM memories WHERE project_id = $1 AND type IN (${placeholders})
          AND deleted_at IS NULL AND is_current = TRUE ORDER BY created_at DESC`,
-      [projectId, type],
+      [projectId, ...dbTypes],
     );
     const items = rows.map(r => ({
       id: r.id, shortId: r.id.slice(0, 8), text: r.text,
@@ -385,13 +393,13 @@ export async function dbGetProjectContext(db, projectId, type) {
     [projectId],
   );
 
-  const TYPE_SYMBOL = {
-    decision: 'd', architecture: 'a', scope: 's', plan: 'p',
-    lesson: 'l', constraint: 'c', fact: 'f', preference: 'pr', current: 'cur',
-  };
+  const DISPLAY_TYPE = { architectural_decision: 'architecture' };
   const counts = {};
-  for (const r of rows) counts[r.type] = (counts[r.type] ?? 0) + 1;
-  const countLine = Object.entries(counts).map(([t, n]) => `${TYPE_SYMBOL[t] ?? t}(${n})`).join(' · ');
+  for (const r of rows) {
+    const t = DISPLAY_TYPE[r.type] ?? r.type;
+    counts[t] = (counts[t] ?? 0) + 1;
+  }
+  const countLine = Object.entries(counts).map(([t, n]) => `${t}(${n})`).join(' · ');
   const currentRow = rows.find(r => r.type === 'current');
   const nowLine    = currentRow ? `NOW: ${currentRow.text.slice(0, 80)}` : '';
 
