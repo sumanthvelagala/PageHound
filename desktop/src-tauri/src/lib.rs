@@ -1,0 +1,211 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tauri::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
+use tauri_plugin_opener::OpenerExt;
+
+struct DaemonState {
+    child: Option<std::process::Child>,
+    socket_path: PathBuf,
+    data_dir: PathBuf,
+}
+
+impl DaemonState {
+    fn is_running(&self) -> bool {
+        let ready = self.socket_path.with_extension("sock.ready");
+        if !ready.exists() {
+            return false;
+        }
+        #[cfg(unix)]
+        { std::os::unix::net::UnixStream::connect(&self.socket_path).is_ok() }
+        #[cfg(not(unix))]
+        { ready.exists() }
+    }
+
+    fn start(&mut self, daemon_bin: &PathBuf) -> Result<(), String> {
+        if self.is_running() {
+            return Ok(());
+        }
+        // Remove stale ready file if present
+        let ready = self.socket_path.with_extension("sock.ready");
+        let _ = std::fs::remove_file(&ready);
+
+        let child = std::process::Command::new(daemon_bin)
+            .env("PAGEHOUND_SOCKET", &self.socket_path)
+            .env("PAGEHOUND_DATA_DIR", &self.data_dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| format!("failed to start daemon: {e}"))?;
+
+        self.child = Some(child);
+
+        // Wait up to 5s for .ready file
+        for _ in 0..50 {
+            if ready.exists() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err("daemon did not become ready in time".into())
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let _ = std::fs::remove_file(&self.socket_path);
+        let ready = self.socket_path.with_extension("sock.ready");
+        let _ = std::fs::remove_file(&ready);
+    }
+}
+
+type SharedState = Arc<Mutex<DaemonState>>;
+
+fn daemon_bin_path(app: &AppHandle) -> PathBuf {
+    app.path()
+        .resource_dir()
+        .unwrap()
+        .join("bin/pagehound-daemon")
+}
+
+fn pagehound_dir() -> PathBuf {
+    dirs::home_dir().unwrap().join(".pagehound")
+}
+
+fn update_tray(app: &AppHandle, running: bool) {
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_menu(Some(build_menu(app, running)));
+        let _ = tray.set_tooltip(Some(if running { "PageHound — running" } else { "PageHound — stopped" }));
+    }
+}
+
+fn build_menu(app: &AppHandle, running: bool) -> Menu<tauri::Wry> {
+    let status_text = if running { "● PageHound — running" } else { "○ PageHound — stopped" };
+    let status = MenuItem::with_id(app, "status", status_text, false, None::<&str>).unwrap();
+    let sep1 = PredefinedMenuItem::separator(app).unwrap();
+    let open = MenuItem::with_id(app, "open", "Open App →", true, None::<&str>).unwrap();
+    let sep2 = PredefinedMenuItem::separator(app).unwrap();
+    let toggle = if running {
+        MenuItem::with_id(app, "toggle", "Stop Daemon", true, None::<&str>).unwrap()
+    } else {
+        MenuItem::with_id(app, "toggle", "Start Daemon", true, None::<&str>).unwrap()
+    };
+    let restart = MenuItem::with_id(app, "restart", "Restart Daemon", running, None::<&str>).unwrap();
+    let sep3 = PredefinedMenuItem::separator(app).unwrap();
+    let show_dir = MenuItem::with_id(app, "show_dir", "Show Data Folder", true, None::<&str>).unwrap();
+    let sep4 = PredefinedMenuItem::separator(app).unwrap();
+    let quit = MenuItem::with_id(app, "quit", "Quit PageHound", true, None::<&str>).unwrap();
+
+    Menu::with_items(app, &[&status, &sep1, &open, &sep2, &toggle, &restart, &sep3, &show_dir, &sep4, &quit]).unwrap()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let ph_dir = pagehound_dir();
+    std::fs::create_dir_all(&ph_dir).ok();
+
+    let socket_path = ph_dir.join("bridge.sock");
+    let data_dir    = ph_dir.clone();
+
+    let state: SharedState = Arc::new(Mutex::new(DaemonState {
+        child: None,
+        socket_path,
+        data_dir,
+    }));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![]),
+        ))
+        .plugin(tauri_plugin_opener::init())
+        .setup({
+            let state = Arc::clone(&state);
+            move |app| {
+                let app_handle = app.handle().clone();
+                let daemon_bin = daemon_bin_path(&app_handle);
+
+                // Build initial tray (stopped state)
+                let menu = build_menu(&app_handle, false);
+                TrayIconBuilder::with_id("main")
+                    .icon(app.default_window_icon().unwrap().clone())
+                    .menu(&menu)
+                    .tooltip("PageHound — stopped")
+                    .on_menu_event({
+                        let state = Arc::clone(&state);
+                        let app_handle = app_handle.clone();
+                        let daemon_bin = daemon_bin.clone();
+                        move |_tray, event: MenuEvent| {
+                            handle_menu(&app_handle, &state, &daemon_bin, &event.id.0);
+                        }
+                    })
+                    .on_tray_icon_event(|_tray, event| {
+                        if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                            // left-click does nothing — menu opens on right-click (default)
+                        }
+                    })
+                    .build(app)?;
+
+                // Auto-start the daemon
+                {
+                    let mut s = state.lock().unwrap();
+                    if s.start(&daemon_bin).is_ok() {
+                        drop(s);
+                        update_tray(&app_handle, true);
+                    }
+                }
+
+                Ok(())
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running PageHound");
+}
+
+fn handle_menu(app: &AppHandle, state: &SharedState, daemon_bin: &PathBuf, id: &str) {
+    match id {
+        "open" => {
+            app.opener().open_url("https://pagehound.dev/app", None::<&str>).ok();
+        }
+        "toggle" => {
+            let mut s = state.lock().unwrap();
+            let running = s.is_running();
+            if running {
+                s.stop();
+                drop(s);
+                update_tray(app, false);
+            } else {
+                match s.start(daemon_bin) {
+                    Ok(_) => { drop(s); update_tray(app, true); }
+                    Err(e) => { log::error!("start failed: {e}"); }
+                }
+            }
+        }
+        "restart" => {
+            let mut s = state.lock().unwrap();
+            s.stop();
+            match s.start(daemon_bin) {
+                Ok(_) => { drop(s); update_tray(app, true); }
+                Err(e) => { log::error!("restart failed: {e}"); drop(s); update_tray(app, false); }
+            }
+        }
+        "show_dir" => {
+            let dir = pagehound_dir();
+            app.opener().reveal_item_in_dir(&dir).ok();
+        }
+        "quit" => {
+            state.lock().unwrap().stop();
+            app.exit(0);
+        }
+        _ => {}
+    }
+}
