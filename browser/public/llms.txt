@@ -10,14 +10,11 @@ PageHound has two distinct capabilities exposed over MCP:
 
 ## Setup
 
-The bridge is a zero-dependency Node.js process that connects the MCP client to the browser tab over localhost WebSocket.
-
 ```
-git clone https://github.com/…/pagehound
-claude mcp add pdf-search -- node bridge/src/cli.mjs
+claude mcp add pagehound -- npx pagehound
 ```
 
-Then open https://pagehound.dev/app in a browser tab. The bridge auto-connects.
+That's it. The bridge starts an always-on background daemon on first use. All Claude windows share the same memory store automatically. No browser tab required — all data lives in `~/.pagehound/`.
 
 ## Document tools
 
@@ -69,4 +66,4 @@ Then open https://pagehound.dev/app in a browser tab. The bridge auto-connects.
 
 ## Privacy
 
-All PDFs and memories are stored in the user's browser (OPFS + PGlite). The MCP bridge listens on 127.0.0.1 only. No data is sent to any server. PageHound has no backend.
+All PDFs and memories are stored locally in `~/.pagehound/` (PGlite). The MCP bridge communicates over a Unix socket (`~/.pagehound/bridge.sock`) accessible only to the user's own account — not via the network. No data is sent to any server. PageHound has no backend.
