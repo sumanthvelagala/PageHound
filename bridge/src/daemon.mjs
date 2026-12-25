@@ -1,30 +1,42 @@
 /**
  * daemon.mjs — always-on PageHound bridge
  *
- * Listens on a Unix socket. Each connection gets its own MCP session backed
- * by a single shared PGlite instance, so all Claude sessions share one memory store.
+ * Listens on a Unix socket (MCP/stdio proxy) and an HTTP port (browser UI + REST API).
  *
  * Usage:
  *   node daemon.mjs [--socket ~/.pagehound/bridge.sock] [--data ~/.pagehound]
  *
  * Env vars (all optional):
  *   PAGEHOUND_SOCKET    path to Unix socket  (default ~/.pagehound/bridge.sock)
- *   PAGEHOUND_DATA_DIR  path to pgdata dir   (default ~/.pagehound)
+ *   PAGEHOUND_DATA_DIR  path to data dir     (default ~/.pagehound)
+ *   PAGEHOUND_PORT      HTTP port            (default 47473)
+ *   PAGEHOUND_UI_DIR    path to built browser UI to serve at /  (optional)
  */
 import net        from 'node:net';
 import { homedir } from 'node:os';
 import { join }   from 'node:path';
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 
 import { createMcpSession }  from './index.mjs';
 import { createHandlers }    from './nodeHandlers.mjs';
+import { createHttpServer }  from './httpServer.mjs';
 
 const log = (...a) => process.stderr.write('[pagehound-daemon] ' + a.join(' ') + '\n');
 
+// ── version ───────────────────────────────────────────────────────────────────
+let VERSION = '0.3.0';
+try {
+  ({ version: VERSION } = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  ));
+} catch { /* compiled binary */ }
+
 // ── arg / env parsing ─────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
-let socketPath = process.env.PAGEHOUND_SOCKET ?? join(homedir(), '.pagehound', 'bridge.sock');
-let dataDir    = process.env.PAGEHOUND_DATA_DIR ?? process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
+let socketPath = process.env.PAGEHOUND_SOCKET    ?? join(homedir(), '.pagehound', 'bridge.sock');
+let dataDir    = process.env.PAGEHOUND_DATA_DIR  ?? process.env.PDF_SEARCH_DATA_DIR ?? join(homedir(), '.pagehound');
+const httpPort = Number(process.env.PAGEHOUND_PORT ?? 47473);
+const uiDir    = process.env.PAGEHOUND_UI_DIR ?? null;
 
 for (let i = 0; i < args.length; i++) {
   if      (args[i] === '--socket') socketPath = args[++i];
@@ -49,10 +61,10 @@ if (existsSync(socketPath)) {
 
 mkdirSync(join(homedir(), '.pagehound'), { recursive: true });
 
-// ── shared PGlite instance ────────────────────────────────────────────────────
+// ── shared store ─────────────────────────────────────────────────────────────
 log(`starting — data at ${dataDir}`);
 const localHandlers = await createHandlers(dataDir, log);
-log('PGlite ready');
+log('store ready');
 
 // ── Unix socket server ────────────────────────────────────────────────────────
 const server = net.createServer(conn => {
@@ -122,14 +134,20 @@ server.listen(socketPath, () => {
 
 server.on('error', err => { log('server error:', err.message); process.exit(1); });
 
+// ── HTTP server ───────────────────────────────────────────────────────────────
+const httpServer = createHttpServer({
+  handlers: localHandlers, version: VERSION,
+  socketPath, port: httpPort, uiDir, log,
+});
+
 // ── graceful shutdown ─────────────────────────────────────────────────────────
 async function shutdown() {
   log('shutting down');
   server.close();
-  try { unlinkSync(socketPath); }         catch { /* ok */ }
-  try { unlinkSync(socketPath + '.ready'); } catch { /* ok */ }
-  // Give PGlite a moment to finish in-flight writes.
-  await new Promise(r => setTimeout(r, 300));
+  httpServer.close();
+  try { unlinkSync(socketPath); }              catch { /* ok */ }
+  try { unlinkSync(socketPath + '.ready'); }   catch { /* ok */ }
+  await new Promise(r => setTimeout(r, 200));
   process.exit(0);
 }
 
