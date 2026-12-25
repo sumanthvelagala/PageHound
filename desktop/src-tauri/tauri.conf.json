@@ -23,7 +23,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "bin/pagehound-daemon": "bin/pagehound-daemon",
+      "bin/pagehound-daemon*": "bin",
       "../ui/**/*": "ui"
     }
   }

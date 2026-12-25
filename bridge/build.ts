@@ -26,11 +26,11 @@ if (!result.success) {
   process.exit(1);
 }
 
-// Rename daemon → pagehound-daemon
+// Rename daemon[.exe] → pagehound-daemon[.exe]
 const { renameSync } = await import('node:fs');
 const out = result.outputs[0]?.path ?? '';
-if (out && !out.endsWith('pagehound-daemon')) {
-  const target = out.replace(/daemon$/, 'pagehound-daemon');
+if (out && !out.match(/pagehound-daemon(\.exe)?$/)) {
+  const target = out.replace(/([\\/])daemon(\.exe)?$/, (_, sep, ext) => `${sep}pagehound-daemon${ext ?? ''}`);
   renameSync(out, target);
   console.log('Built:', target);
 } else {

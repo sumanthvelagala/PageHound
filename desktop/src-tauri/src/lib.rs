@@ -76,10 +76,12 @@ impl DaemonState {
 type SharedState = Arc<Mutex<DaemonState>>;
 
 fn daemon_bin_path(app: &AppHandle) -> PathBuf {
-    app.path()
+    let bin = app.path()
         .resource_dir()
         .unwrap()
-        .join("bin/pagehound-daemon")
+        .join("bin")
+        .join("pagehound-daemon");
+    if cfg!(windows) { bin.with_extension("exe") } else { bin }
 }
 
 fn ui_dir_path(app: &AppHandle) -> PathBuf {
