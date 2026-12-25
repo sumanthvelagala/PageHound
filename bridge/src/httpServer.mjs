@@ -133,6 +133,12 @@ export function createHttpServer({ handlers, version, socketPath, port, uiDir, l
         return json(res, 200, await handlers('relate_memories', { from_id: decodeURIComponent(match[1]), ...body }, 'http'), cors);
       }
 
+      // /api/memories/:id/complete
+      match = path.match(/^\/api\/memories\/([^/]+)\/complete$/);
+      if (match && m === 'POST') {
+        return json(res, 200, await handlers('complete_plan_item', { id: decodeURIComponent(match[1]) }, 'http'), cors);
+      }
+
       // ── documents ─────────────────────────────────────────────────────────
       if (path === '/api/documents' && m === 'GET') {
         return json(res, 200, await handlers('list_documents', {}, 'http'), cors);

@@ -1050,6 +1050,21 @@ html, body {
 }
 .drawer-project-select:focus { border-color: var(--accent); }
 
+.daemon-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 5px 10px;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--green) 40%, transparent);
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
 /* ── drawer footer — storage bar ─────────────────────────────────────────────── */
 .drawer-footer {
   flex-shrink: 0;
