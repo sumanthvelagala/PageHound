@@ -10,10 +10,14 @@ use tauri::{
 };
 use tauri_plugin_opener::OpenerExt;
 
+const HTTP_PORT: u16 = 47473;
+
 struct DaemonState {
     child: Option<std::process::Child>,
     socket_path: PathBuf,
     data_dir: PathBuf,
+    http_port: u16,
+    ui_dir: PathBuf,
 }
 
 impl DaemonState {
@@ -37,8 +41,10 @@ impl DaemonState {
         let _ = std::fs::remove_file(&ready);
 
         let child = std::process::Command::new(daemon_bin)
-            .env("PAGEHOUND_SOCKET", &self.socket_path)
+            .env("PAGEHOUND_SOCKET",   &self.socket_path)
             .env("PAGEHOUND_DATA_DIR", &self.data_dir)
+            .env("PAGEHOUND_PORT",     &self.http_port.to_string())
+            .env("PAGEHOUND_UI_DIR",   &self.ui_dir)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
@@ -74,6 +80,13 @@ fn daemon_bin_path(app: &AppHandle) -> PathBuf {
         .resource_dir()
         .unwrap()
         .join("bin/pagehound-daemon")
+}
+
+fn ui_dir_path(app: &AppHandle) -> PathBuf {
+    app.path()
+        .resource_dir()
+        .unwrap()
+        .join("ui")
 }
 
 fn pagehound_dir() -> PathBuf {
@@ -115,10 +128,14 @@ pub fn run() {
     let socket_path = ph_dir.join("bridge.sock");
     let data_dir    = ph_dir.clone();
 
+    // State is initialized with placeholder ui_dir; real path is set in setup
+    // once AppHandle is available.
     let state: SharedState = Arc::new(Mutex::new(DaemonState {
         child: None,
         socket_path,
         data_dir,
+        http_port: HTTP_PORT,
+        ui_dir: PathBuf::new(), // filled in setup() when AppHandle is ready
     }));
 
     tauri::Builder::default()
@@ -133,6 +150,8 @@ pub fn run() {
             move |app| {
                 let app_handle = app.handle().clone();
                 let daemon_bin = daemon_bin_path(&app_handle);
+                // Set ui_dir now that AppHandle is available
+                state.lock().unwrap().ui_dir = ui_dir_path(&app_handle);
 
                 // Build initial tray (stopped state)
                 let menu = build_menu(&app_handle, false);
@@ -183,6 +202,8 @@ mod tests {
             child: None,
             socket_path: socket,
             data_dir: dir.path().to_path_buf(),
+            http_port: HTTP_PORT,
+            ui_dir: dir.path().join("ui"),
         }
     }
 
@@ -247,7 +268,9 @@ mod tests {
 fn handle_menu(app: &AppHandle, state: &SharedState, daemon_bin: &PathBuf, id: &str) {
     match id {
         "open" => {
-            app.opener().open_url("https://pagehound.dev/app", None::<&str>).ok();
+            let port = state.lock().unwrap().http_port;
+            let url  = format!("http://127.0.0.1:{port}/app");
+            app.opener().open_url(&url, None::<&str>).ok();
         }
         "toggle" => {
             let mut s = state.lock().unwrap();
