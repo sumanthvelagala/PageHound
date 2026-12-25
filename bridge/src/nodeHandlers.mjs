@@ -255,6 +255,15 @@ export async function createHandlers(dataDir, log = () => {}) {
           !activeProjectId || m.projectId === activeProjectId || !m.projectId,
         );
         if (!all.length) return [];
+        // Fall back to keyword ranking when embeddings are unavailable (compiled binary)
+        if (!queryVec?.length) {
+          const ql = query.toLowerCase();
+          return all
+            .map((m, i) => ({ m, score: m.text.toLowerCase().includes(ql) ? 1 : 0 }))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, k)
+            .map(({ m }, rank) => ({ rank: rank + 1, id: m.id, text: m.text, tags: m.tags }));
+        }
         const sims    = all.map(m => dot(m.vector, queryVec));
         const topIdxs = Array.from({ length: all.length }, (_, i) => i)
           .sort((a, b) => sims[b] - sims[a]).slice(0, k);

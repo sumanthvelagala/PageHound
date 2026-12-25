@@ -109,23 +109,36 @@ export function hybridSearch(queryVec, k, bm25Hits, chunkVecs) {
 
 // ── embedder (lazy, cached) ───────────────────────────────────────────────────
 let _embedder = null;
+let _embedUnavailable = false; // set true when native ONNX runtime isn't available
 
 export async function getEmbedder(log = () => {}) {
   if (_embedder) return _embedder;
+  if (_embedUnavailable) return null;
+
   log('Loading embedding model (first run — may take a moment)...');
-  const { pipeline } = await import('@huggingface/transformers');
-  _embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
-    dtype: 'q8',
-    progress_callback: info => {
-      if (info.status === 'downloading') log(`  model: ${info.file} ${info.progress?.toFixed(0) ?? ''}%`);
-    },
-  });
-  log('Embedding model ready.');
-  return _embedder;
+  try {
+    const { pipeline, env } = await import('@huggingface/transformers');
+    if (env?.backends?.onnx?.wasm) env.backends.onnx.wasm.proxy = false;
+    _embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
+      dtype: 'q8',
+      progress_callback: info => {
+        if (info.status === 'downloading') log(`  model: ${info.file} ${info.progress?.toFixed(0) ?? ''}%`);
+      },
+    });
+    log('Embedding model ready.');
+    return _embedder;
+  } catch (e) {
+    // Native modules (onnxruntime-node) unavailable — compiled binary falls back to keyword search
+    log(`Embedding unavailable (${e.message.split('\n')[0]}); using keyword search only.`);
+    _embedUnavailable = true;
+    return null;
+  }
 }
 
+/** Returns float vectors, or empty arrays if the ONNX runtime is unavailable. */
 export async function embedBatch(texts, log) {
-  const p   = await getEmbedder(log);
+  const p = await getEmbedder(log);
+  if (!p) return texts.map(() => []);
   const out = await p(texts, { pooling: 'mean', normalize: true });
   const [batchSize, dim] = out.dims;
   const result = [];
