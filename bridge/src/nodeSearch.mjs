@@ -119,6 +119,12 @@ export async function getEmbedder(log = () => {}) {
   try {
     const { pipeline, env } = await import('@huggingface/transformers');
     if (env?.backends?.onnx?.wasm) env.backends.onnx.wasm.proxy = false;
+    // Cache model in ~/.pagehound/models/ so it persists across daemon restarts
+    // and matches what the privacy policy documents.
+    if (process.env.PAGEHOUND_DATA_DIR) {
+      const { join } = await import('node:path');
+      env.cacheDir = join(process.env.PAGEHOUND_DATA_DIR, 'models');
+    }
     _embedder = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
       dtype: 'q8',
       progress_callback: info => {
