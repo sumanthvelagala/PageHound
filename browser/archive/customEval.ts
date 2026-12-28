@@ -64,7 +64,7 @@ const BUILD_TIMEOUT   = 10 * 60 * 1000;
 const TEST_TIMEOUT    =  5 * 60 * 1000;
 
 const RESULTS_DIR = path.join(__dirname, 'custom-eval-results');
-const BRIDGE_CLI  = path.resolve(__dirname, '../bridge/src/cli.mjs');
+const BRIDGE_CLI  = path.resolve(__dirname, '../../bridge/src/cli.mjs');
 const TOOL_LOG    = '/tmp/pagehound-tool-calls.jsonl';
 
 // All 20 PageHound tool names (fully-qualified for --allowedTools)
