@@ -6,7 +6,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager,
+    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
 
@@ -95,6 +95,19 @@ fn pagehound_dir() -> PathBuf {
     dirs::home_dir().unwrap().join(".pagehound")
 }
 
+fn open_or_focus_window(app: &AppHandle, url: &str) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    } else if let Ok(parsed) = url.parse::<tauri::Url>() {
+        let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+            .title("PageHound")
+            .inner_size(1280.0, 860.0)
+            .build();
+    }
+}
+
 fn update_tray(app: &AppHandle, running: bool) {
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_menu(Some(build_menu(app, running)));
@@ -169,9 +182,14 @@ pub fn run() {
                             handle_menu(&app_handle, &state, &daemon_bin, &event.id.0);
                         }
                     })
-                    .on_tray_icon_event(|_tray, event| {
-                        if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
-                            // left-click does nothing — menu opens on right-click (default)
+                    .on_tray_icon_event({
+                        let state = Arc::clone(&state);
+                        let app_handle = app_handle.clone();
+                        move |_tray, event| {
+                            if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                                let port = state.lock().unwrap().http_port;
+                                open_or_focus_window(&app_handle, &format!("http://127.0.0.1:{port}/app"));
+                            }
                         }
                     })
                     .build(app)?;
@@ -271,8 +289,7 @@ fn handle_menu(app: &AppHandle, state: &SharedState, daemon_bin: &PathBuf, id: &
     match id {
         "open" => {
             let port = state.lock().unwrap().http_port;
-            let url  = format!("http://127.0.0.1:{port}/app");
-            app.opener().open_url(&url, None::<&str>).ok();
+            open_or_focus_window(app, &format!("http://127.0.0.1:{port}/app"));
         }
         "toggle" => {
             let mut s = state.lock().unwrap();
