@@ -5,7 +5,7 @@ use std::{
 };
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
-    tray::{MouseButton, TrayIconBuilder, TrayIconEvent},
+    tray::TrayIconBuilder,
     AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
@@ -95,13 +95,15 @@ fn pagehound_dir() -> PathBuf {
     dirs::home_dir().unwrap().join(".pagehound")
 }
 
-fn open_or_focus_window(app: &AppHandle, url: &str) {
+fn open_or_focus_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-    } else if let Ok(parsed) = url.parse::<tauri::Url>() {
-        let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+    } else {
+        // Use Tauri's built-in asset serving (frontendDist = ../ui).
+        // Intercept close → hide so the tray icon stays alive.
+        let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("app.html".into()))
             .title("PageHound")
             .inner_size(1280.0, 860.0)
             .build();
@@ -154,6 +156,14 @@ pub fn run() {
     }));
 
     tauri::Builder::default()
+        // Hide window instead of quitting when the user clicks the close button,
+        // so the tray icon stays alive.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                window.hide().ok();
+                api.prevent_close();
+            }
+        })
         .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -163,6 +173,11 @@ pub fn run() {
         .setup({
             let state = Arc::clone(&state);
             move |app| {
+                // macOS: run as an accessory (no dock icon) so windows/menus
+                // always appear in front of whatever app the user is in.
+                #[cfg(target_os = "macos")]
+                let _ = app.handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+
                 let app_handle = app.handle().clone();
                 let daemon_bin = daemon_bin_path(&app_handle);
                 // Set ui_dir now that AppHandle is available
@@ -279,8 +294,7 @@ mod tests {
 fn handle_menu(app: &AppHandle, state: &SharedState, daemon_bin: &PathBuf, id: &str) {
     match id {
         "open" => {
-            let port = state.lock().unwrap().http_port;
-            open_or_focus_window(app, &format!("http://127.0.0.1:{port}/app"));
+            open_or_focus_window(app);
         }
         "toggle" => {
             let mut s = state.lock().unwrap();
