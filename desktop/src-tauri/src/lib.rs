@@ -182,16 +182,7 @@ pub fn run() {
                             handle_menu(&app_handle, &state, &daemon_bin, &event.id.0);
                         }
                     })
-                    .on_tray_icon_event({
-                        let state = Arc::clone(&state);
-                        let app_handle = app_handle.clone();
-                        move |_tray, event| {
-                            if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
-                                let port = state.lock().unwrap().http_port;
-                                open_or_focus_window(&app_handle, &format!("http://127.0.0.1:{port}/app"));
-                            }
-                        }
-                    })
+                    .on_tray_icon_event(|_tray, _event| {})
                     .build(app)?;
 
                 // Auto-start the daemon
