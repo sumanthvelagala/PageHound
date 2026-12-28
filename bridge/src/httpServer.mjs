@@ -28,7 +28,8 @@ const ALLOWED_ORIGINS = ['https://pagehound.dev', 'http://pagehound.dev'];
 function corsHeaders(origin) {
   const ok =
     ALLOWED_ORIGINS.includes(origin) ||
-    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+    /^tauri:\/\//.test(origin); // Tauri desktop app webview
   if (!ok) return {};
   return {
     'Access-Control-Allow-Origin':  origin,
