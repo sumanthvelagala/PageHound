@@ -936,6 +936,27 @@ html, body {
   line-height: 1.5;
 }
 
+.memory-project-badge {
+  display: inline-block;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(120, 200, 150, 0.13);
+  color: #4caf80;
+  font-weight: 500;
+  vertical-align: middle;
+}
+
+.drawer-trash-note {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin: 0 0 10px 0;
+  padding: 6px 8px;
+  background: rgba(255, 180, 50, 0.07);
+  border-radius: 6px;
+  border-left: 2px solid rgba(255, 180, 50, 0.4);
+}
+
 .drawer-item-delete {
   flex-shrink: 0;
   background: none;

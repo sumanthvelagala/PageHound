@@ -412,11 +412,14 @@ const PROMPT_CONTENT = {
 
 You have access to PageHound memory and document tools via MCP. Use them proactively — do not wait to be asked.
 
+## Session start (once per conversation, in order)
+1. Call set_project(id) with the current repo/project slug (e.g. "my-app"). This scopes all memories to the right project for the rest of the session. Skip only if you have no project context.
+2. Call get_project_context() to load what was last worked on and any active plans.
+
 ## When to READ (before answering)
 - Any question about past decisions, architecture, config, or project context → search_memory(query) first
 - Looking up API docs, specs, or reference material → list_documents(), then search_documents(query)
 - A search result says "see page N for details" → read_page(file, page_num)
-- Resuming work or checking what's in progress → get_project_context()
 - Memory has relations (conflicts, superseded decisions) → get_related_memories(id)
 - Need a value at a specific point in time → get_memory_history(id)
 

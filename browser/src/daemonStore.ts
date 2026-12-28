@@ -154,3 +154,36 @@ export async function daemonCompletePlanItem(id: string) {
     { method: 'POST' },
   );
 }
+
+export async function daemonListTrash() {
+  return api<Array<{
+    id: string; text: string; tags: string[]; type: string;
+    projectId: string | null; createdAt: string; deletedAt: string; deletedBy: string | null;
+  }>>('/api/trash');
+}
+
+export async function daemonRestoreMemory(id: string) {
+  return api<{ restored: string }>(
+    `/api/memories/${encodeURIComponent(id)}/restore`,
+    { method: 'POST' },
+  );
+}
+
+export async function daemonListSnapshots() {
+  return api<Array<{ id: string; label: string; savedAt: number; memoryCount: number; size: number }>>('/api/snapshots');
+}
+
+export async function daemonCreateSnapshot(label = 'manual') {
+  return api<{ id: string; label: string; savedAt: number; memoryCount: number; size: number }>(
+    '/api/snapshots',
+    { method: 'POST', body: JSON.stringify({ label }) },
+  );
+}
+
+export async function daemonDeleteSnapshot(id: string) {
+  return api<{ deleted: string }>(`/api/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function daemonSnapshotDownloadUrl(id: string): string {
+  return `${DAEMON_API}/api/snapshots/${encodeURIComponent(id)}/download`;
+}

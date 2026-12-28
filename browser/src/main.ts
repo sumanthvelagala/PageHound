@@ -24,6 +24,8 @@ import {
   daemonDeleteMemory, daemonUpdateMemory, daemonGetMemoryHistory,
   daemonRelateMemories, daemonGetRelatedMemories, daemonGetMemorySummary,
   daemonGetProjectContext, daemonListProjects, daemonCompletePlanItem,
+  daemonListTrash, daemonRestoreMemory,
+  daemonListSnapshots, daemonCreateSnapshot, daemonDeleteSnapshot, daemonSnapshotDownloadUrl,
 } from './daemonStore';
 
 // ── types ────────────────────────────────────────────────────────────────────
@@ -1170,10 +1172,12 @@ async function renderMemoriesTab() {
     item.className = 'drawer-item';
     const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
     const date = new Date(mem.createdAt).toLocaleDateString();
+    const projectBadge = (!activeProjectId && mem.projectId)
+      ? ` · <span class="memory-project-badge">${mem.projectId}</span>` : '';
     item.innerHTML = `
       <div class="drawer-item-info">
         <div class="drawer-item-name">${preview}</div>
-        <div class="drawer-item-meta">${date}${mem.tags.length ? ' · ' + mem.tags.join(', ') : ''}</div>
+        <div class="drawer-item-meta">${date}${mem.tags.length ? ' · ' + mem.tags.join(', ') : ''}${projectBadge}</div>
       </div>
       <button class="drawer-item-delete" title="Delete">✕</button>
     `;
@@ -1189,17 +1193,32 @@ async function renderMemoriesTab() {
 
 async function renderTrashTab() {
   drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
-  const deleted = await dbGetDeletedMemories();
+
+  type TrashEntry = { id: string; text: string; tags: string[]; deletedAt: number | string; deletedBy?: string | null };
+  let deleted: TrashEntry[] = [];
+  if (daemonMode) {
+    const rows = await daemonListTrash();
+    deleted = rows.map(r => ({ ...r, deletedAt: new Date(r.deletedAt).getTime() }));
+  } else {
+    deleted = await dbGetDeletedMemories();
+  }
+
   if (deleted.length === 0) {
-    drawerBody.innerHTML = '<p class="drawer-empty">Trash is empty.</p>';
+    drawerBody.innerHTML = '<p class="drawer-empty">Trash is empty.<br><small style="color:var(--text-muted)">Deleted memories are kept for 30 days.</small></p>';
     return;
   }
   drawerBody.innerHTML = '';
+
+  const note = document.createElement('p');
+  note.className = 'drawer-trash-note';
+  note.textContent = 'Deleted memories are kept for 30 days, then permanently removed.';
+  drawerBody.appendChild(note);
+
   for (const mem of deleted) {
     const item = document.createElement('div');
     item.className = 'drawer-item';
     const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
-    const deletedDate = new Date(mem.deletedAt).toLocaleDateString();
+    const deletedDate = new Date(Number(mem.deletedAt)).toLocaleDateString();
     const by = mem.deletedBy ? ` by ${mem.deletedBy}` : '';
     item.innerHTML = `
       <div class="drawer-item-info">
@@ -1209,9 +1228,14 @@ async function renderTrashTab() {
       <button class="drawer-item-restore" title="Restore">Restore</button>
     `;
     item.querySelector('.drawer-item-restore')!.addEventListener('click', async () => {
-      await dbRestoreDeletedMemory(mem.id);
-      const restored = (await dbLoadAllMemories()).find(m => m.id === mem.id);
-      if (restored) memories.set(restored.id, restored);
+      if (daemonMode) {
+        await daemonRestoreMemory(mem.id);
+        await refreshMemoriesFromDaemon();
+      } else {
+        await dbRestoreDeletedMemory(mem.id);
+        const restored = (await dbLoadAllMemories()).find(m => m.id === mem.id);
+        if (restored) memories.set(restored.id, restored);
+      }
       refreshDrawer();
     });
     drawerBody.appendChild(item);
@@ -1240,33 +1264,65 @@ function snapSection(title: string): HTMLElement {
 
 async function renderSnapshotsTab() {
   drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
-  const list = await dbListSnapshots();
+
+  type SnapEntry = { id?: string; fname?: string; label: string; savedAt: number; memoryCount: number; size?: number };
+  let list: SnapEntry[] = [];
+  if (daemonMode) {
+    list = await daemonListSnapshots();
+  } else {
+    list = await dbListSnapshots();
+  }
+
   if (list.length === 0) {
-    drawerBody.innerHTML = '<p class="drawer-empty">No snapshots yet.<br>They are created automatically before deletes and once daily (when memories exist).</p>';
+    drawerBody.innerHTML = '<p class="drawer-empty">No snapshots yet.<br>Created automatically once daily and before bulk operations.</p>';
+    if (daemonMode) {
+      const btn = document.createElement('button');
+      btn.className = 'demo-btn';
+      btn.textContent = 'Take snapshot now';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = 'Saving…';
+        await daemonCreateSnapshot('manual');
+        refreshDrawer();
+      });
+      drawerBody.appendChild(btn);
+    }
     return;
   }
   drawerBody.innerHTML = '';
 
-  const todayStr     = new Date().toDateString();
-  const yesterdayStr = new Date(Date.now() - 86_400_000).toDateString();
-
-  const groups = { today: [] as typeof list, yesterday: [] as typeof list, older: [] as typeof list };
-  for (const s of list) {
-    const d = new Date(s.savedAt).toDateString();
-    if (d === todayStr)        groups.today.push(s);
-    else if (d === yesterdayStr) groups.yesterday.push(s);
-    else                       groups.older.push(s);
+  if (daemonMode) {
+    const btn = document.createElement('button');
+    btn.className = 'demo-btn';
+    btn.style.marginBottom = '8px';
+    btn.textContent = 'Take snapshot now';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Saving…';
+      await daemonCreateSnapshot('manual');
+      refreshDrawer();
+    });
+    drawerBody.appendChild(btn);
   }
 
-  const renderGroup = (title: string, items: typeof list) => {
+  const todayStr     = new Date().toDateString();
+  const yesterdayStr = new Date(Date.now() - 86_400_000).toDateString();
+  const groups = { today: [] as SnapEntry[], yesterday: [] as SnapEntry[], older: [] as SnapEntry[] };
+  for (const s of list) {
+    const d = new Date(s.savedAt).toDateString();
+    if (d === todayStr)          groups.today.push(s);
+    else if (d === yesterdayStr) groups.yesterday.push(s);
+    else                         groups.older.push(s);
+  }
+
+  const renderGroup = (title: string, items: SnapEntry[]) => {
     if (!items.length) return;
     drawerBody.appendChild(snapSection(title));
     for (const snap of items) {
-      const isAuto    = snap.label === 'daily';
+      const isAuto    = snap.label === 'startup' || snap.label === 'daily';
       const badgeCls  = isAuto ? 'snap-badge-auto' : snap.label.startsWith('before') ? 'snap-badge-trigger' : 'snap-badge-manual';
       const badgeText = isAuto ? 'auto' : snap.label.startsWith('before') ? 'triggered' : 'manual';
       const labelStr  = snap.label.replace(/-/g, ' ');
       const countStr  = snap.memoryCount > 0 ? `${snap.memoryCount} memor${snap.memoryCount === 1 ? 'y' : 'ies'}` : 'empty';
+      const sizeStr   = snap.size ? ` · ${(snap.size / 1024).toFixed(0)} KB` : '';
 
       const item = document.createElement('div');
       item.className = 'drawer-item';
@@ -1276,18 +1332,26 @@ async function renderSnapshotsTab() {
             ${labelStr}
             <span class="snap-badge ${badgeCls}">${badgeText}</span>
           </div>
-          <div class="drawer-item-meta">${relativeTime(snap.savedAt)} · ${countStr}</div>
+          <div class="drawer-item-meta">${relativeTime(snap.savedAt)} · ${countStr}${sizeStr}</div>
         </div>
         <div class="drawer-item-actions">
-          <button class="snap-download" title="Download as JSON">↓</button>
+          <button class="snap-download" title="Download">↓</button>
           <button class="drawer-item-delete snap-delete" title="Delete snapshot">✕</button>
         </div>
       `;
-      item.querySelector('.snap-download')!.addEventListener('click', () =>
-        dbDownloadSnapshot(snap.fname).catch(err => console.error('Download failed:', err)),
-      );
+      item.querySelector('.snap-download')!.addEventListener('click', () => {
+        if (daemonMode && snap.id) {
+          const a = document.createElement('a');
+          a.href = daemonSnapshotDownloadUrl(snap.id);
+          a.download = `${snap.id}.sqlite`;
+          a.click();
+        } else if (snap.fname) {
+          dbDownloadSnapshot(snap.fname).catch(err => console.error('Download failed:', err));
+        }
+      });
       item.querySelector('.snap-delete')!.addEventListener('click', async () => {
-        await dbDeleteSnapshot(snap.fname);
+        if (daemonMode && snap.id) await daemonDeleteSnapshot(snap.id);
+        else if (snap.fname)       await dbDeleteSnapshot(snap.fname);
         refreshDrawer();
       });
       drawerBody.appendChild(item);

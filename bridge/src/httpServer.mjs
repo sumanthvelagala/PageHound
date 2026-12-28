@@ -140,6 +140,48 @@ export function createHttpServer({ handlers, version, socketPath, port, uiDir, l
         return json(res, 200, await handlers('complete_plan_item', { id: decodeURIComponent(match[1]) }, 'http'), cors);
       }
 
+      // /api/memories/:id/restore
+      match = path.match(/^\/api\/memories\/([^/]+)\/restore$/);
+      if (match && m === 'POST') {
+        return json(res, 200, await handlers('restore_memory', { id: decodeURIComponent(match[1]) }, 'http'), cors);
+      }
+
+      // /api/trash — list soft-deleted memories
+      if (path === '/api/trash' && m === 'GET') {
+        return json(res, 200, await handlers('list_trash', {}, 'http'), cors);
+      }
+
+      // ── snapshots ─────────────────────────────────────────────────────────
+      if (path === '/api/snapshots' && m === 'GET') {
+        return json(res, 200, await handlers('list_snapshots', {}, 'http'), cors);
+      }
+      if (path === '/api/snapshots' && m === 'POST') {
+        const body = await readBody(req);
+        return json(res, 201, await handlers('create_snapshot', body, 'http'), cors);
+      }
+      // /api/snapshots/:id/download — serve raw sqlite file
+      match = path.match(/^\/api\/snapshots\/([^/]+)\/download$/);
+      if (match && m === 'GET') {
+        const { path: filePath } = await handlers('get_snapshot_path', { id: decodeURIComponent(match[1]) }, 'http');
+        const { createReadStream } = await import('node:fs');
+        const { stat: fsStat } = await import('node:fs/promises');
+        const info = await fsStat(filePath).catch(() => null);
+        if (!info) return json(res, 404, { error: 'snapshot not found' }, cors);
+        res.writeHead(200, {
+          ...cors,
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition': `attachment; filename="${decodeURIComponent(match[1])}.sqlite"`,
+          'Content-Length': info.size,
+        });
+        createReadStream(filePath).pipe(res);
+        return;
+      }
+      // /api/snapshots/:id — delete
+      match = path.match(/^\/api\/snapshots\/([^/]+)$/);
+      if (match && m === 'DELETE') {
+        return json(res, 200, await handlers('delete_snapshot', { id: decodeURIComponent(match[1]) }, 'http'), cors);
+      }
+
       // ── documents ─────────────────────────────────────────────────────────
       if (path === '/api/documents' && m === 'GET') {
         return json(res, 200, await handlers('list_documents', {}, 'http'), cors);
