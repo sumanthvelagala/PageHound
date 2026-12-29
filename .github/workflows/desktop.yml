@@ -13,8 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest       # Apple Silicon (M1/M2)
-            target: aarch64-apple-darwin
+          # macOS excluded until Apple code signing is set up
           - os: ubuntu-22.04       # x86-64 Linux
             target: x86_64-unknown-linux-gnu
           - os: windows-latest     # x86-64 Windows
@@ -79,14 +78,6 @@ jobs:
         run: cd desktop && cargo tauri build --target ${{ matrix.target }}
 
       # ── Upload installers ──────────────────────────────────────────────────
-      - name: Upload macOS dmg
-        if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v4
-        with:
-          name: PageHound-macOS-dmg
-          path: desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-          if-no-files-found: error
-
       - name: Upload Linux deb
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
