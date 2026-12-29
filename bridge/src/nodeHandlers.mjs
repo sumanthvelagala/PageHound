@@ -6,8 +6,10 @@
  */
 import { randomUUID }                from 'node:crypto';
 import { resolve as resolvePath }   from 'node:path';
-import { stat }                     from 'node:fs/promises';
+import { stat, mkdir, readdir, readFile, writeFile, unlink, copyFile } from 'node:fs/promises';
+import { statSync }                 from 'node:fs';
 import { join }                     from 'node:path';
+import { DatabaseSync }             from 'node:sqlite';
 
 import {
   initDb,
@@ -26,6 +28,106 @@ import {
 const EMBED_BATCH   = 32;
 // Configurable via env for testing: PAGEHOUND_MAX_CHUNKS=500 npx tsx evictionTest.ts
 const MAX_CHUNKS    = Number(process.env.PAGEHOUND_MAX_CHUNKS) || 50_000;
+
+// ── Snapshot helpers ──────────────────────────────────────────────────────────
+
+function snapTimestamp() {
+  return new Date().toISOString().replace(/:/g, '-').replace(/\.\d+Z$/, 'Z');
+}
+
+async function createSnapshot(dbPath, snapshotsDir, label) {
+  const ts   = snapTimestamp();
+  const name = `${ts}-${label}`;
+  const dest = join(snapshotsDir, `${name}.sqlite`);
+
+  // VACUUM INTO creates a clean, compacted copy even with WAL mode active
+  const snap = new DatabaseSync(dbPath);
+  snap.exec(`VACUUM INTO '${dest.replace(/'/g, "''")}'`);
+  snap.close();
+
+  const size        = statSync(dest).size;
+  const countDb     = new DatabaseSync(dest);
+  const memoryCount = countDb.prepare('SELECT COUNT(*) as n FROM memories WHERE deleted_at IS NULL').get().n;
+  countDb.close();
+
+  await writeFile(join(snapshotsDir, `${name}.json`), JSON.stringify({ label, savedAt: Date.now(), memoryCount, size }));
+  return { id: name, label, savedAt: Date.now(), memoryCount, size };
+}
+
+async function listSnapshots(snapshotsDir) {
+  const files = await readdir(snapshotsDir).catch(() => []);
+  const results = [];
+  for (const f of files) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const meta = JSON.parse(await readFile(join(snapshotsDir, f), 'utf8'));
+      const id   = f.replace(/\.json$/, '');
+      results.push({ id, ...meta });
+    } catch { /* skip corrupt sidecar */ }
+  }
+  return results.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+async function pruneSnapshots(snapshotsDir) {
+  const all = await listSnapshots(snapshotsDir);
+  if (all.length === 0) return;
+
+  const now      = Date.now();
+  const ONE_DAY  = 86_400_000;
+  const ONE_WEEK = 7 * ONE_DAY;
+
+  const toKeep = new Set();
+
+  // Keep everything from the last 24 h
+  for (const s of all) {
+    if (now - s.savedAt < ONE_DAY) toKeep.add(s.id);
+  }
+
+  // Keep latest per calendar day for the last 7 days
+  const byDay = {};
+  for (const s of all) {
+    if (now - s.savedAt < 7 * ONE_DAY) {
+      const day = new Date(s.savedAt).toDateString();
+      if (!byDay[day] || byDay[day].savedAt < s.savedAt) byDay[day] = s;
+    }
+  }
+  Object.values(byDay).forEach(s => toKeep.add(s.id));
+
+  // Keep latest per week for the last 30 days
+  const byWeek = {};
+  for (const s of all) {
+    if (now - s.savedAt >= 7 * ONE_DAY && now - s.savedAt < 30 * ONE_DAY) {
+      const week = Math.floor(s.savedAt / ONE_WEEK);
+      if (!byWeek[week] || byWeek[week].savedAt < s.savedAt) byWeek[week] = s;
+    }
+  }
+  Object.values(byWeek).forEach(s => toKeep.add(s.id));
+
+  // Keep latest per month for anything older
+  const byMonth = {};
+  for (const s of all) {
+    if (now - s.savedAt >= 30 * ONE_DAY) {
+      const d = new Date(s.savedAt);
+      const key = `${d.getFullYear()}-${d.getMonth()}`;
+      if (!byMonth[key] || byMonth[key].savedAt < s.savedAt) byMonth[key] = s;
+    }
+  }
+  Object.values(byMonth).forEach(s => toKeep.add(s.id));
+
+  // Always keep "triggered" snapshots (before-delete, manual) for 30 days
+  for (const s of all) {
+    if ((s.label.startsWith('before') || s.label === 'manual') && now - s.savedAt < 30 * ONE_DAY) {
+      toKeep.add(s.id);
+    }
+  }
+
+  for (const s of all) {
+    if (!toKeep.has(s.id)) {
+      await unlink(join(snapshotsDir, `${s.id}.sqlite`)).catch(() => {});
+      await unlink(join(snapshotsDir, `${s.id}.json`)).catch(() => {});
+    }
+  }
+}
 
 // ── CLAUDE.md builder (matches browser/src/main.ts buildClaudeMdBlock) ────────
 async function buildClaudeMdBlock(db, projectId) {
@@ -50,8 +152,11 @@ async function buildClaudeMdBlock(db, projectId) {
 
 // ── factory ───────────────────────────────────────────────────────────────────
 export async function createHandlers(dataDir, log = () => {}) {
-  const db      = await initDb(dataDir);
-  const docsDir = join(dataDir, 'docs');
+  const db           = await initDb(dataDir);
+  const docsDir      = join(dataDir, 'docs');
+  const snapshotsDir = join(dataDir, 'snapshots');
+  const dbPath       = join(dataDir, 'memories.sqlite');
+  await mkdir(snapshotsDir, { recursive: true });
 
   // Load all existing chunks+embeddings into memory for fast search
   const { chunks: loadedChunks, embeddings: loadedEmbs } = await dbLoadAllChunksAndEmbeddings(db);
@@ -64,6 +169,23 @@ export async function createHandlers(dataDir, log = () => {}) {
   // Memory cache: id → { id, text, vector, tags, createdAt, projectId, type }
   const memories = new Map();
   for (const m of await dbLoadAllCurrentMemories(db)) memories.set(m.id, m);
+
+  // Purge memories soft-deleted more than 30 days ago
+  const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+  db.prepare(`DELETE FROM memories WHERE deleted_at IS NOT NULL AND deleted_at < ?`).run(Date.now() - THIRTY_DAYS);
+
+  // Auto-snapshot on startup: once per calendar day, only when memories exist
+  {
+    const todayPrefix = new Date().toISOString().slice(0, 10);
+    const existing    = await readdir(snapshotsDir).catch(() => []);
+    const hasToday    = existing.some(f => f.startsWith(todayPrefix) && f.includes('startup'));
+    const { n }       = db.prepare('SELECT COUNT(*) as n FROM memories WHERE deleted_at IS NULL').get();
+    if (!hasToday && n > 0) {
+      await createSnapshot(dbPath, snapshotsDir, 'startup').catch(e => log(`snapshot warn: ${e.message}`));
+      await pruneSnapshots(snapshotsDir).catch(() => {});
+      log('Daily startup snapshot created');
+    }
+  }
 
   // Active project (single-process; per-connection isolation is a future 3e improvement)
   let activeProjectId = null;
@@ -255,6 +377,15 @@ export async function createHandlers(dataDir, log = () => {}) {
           !activeProjectId || m.projectId === activeProjectId || !m.projectId,
         );
         if (!all.length) return [];
+        // Fall back to keyword ranking when embeddings are unavailable (compiled binary)
+        if (!queryVec?.length) {
+          const ql = query.toLowerCase();
+          return all
+            .map((m, i) => ({ m, score: m.text.toLowerCase().includes(ql) ? 1 : 0 }))
+            .sort((a, b) => b.score - a.score)
+            .slice(0, k)
+            .map(({ m }, rank) => ({ rank: rank + 1, id: m.id, text: m.text, tags: m.tags }));
+        }
         const sims    = all.map(m => dot(m.vector, queryVec));
         const topIdxs = Array.from({ length: all.length }, (_, i) => i)
           .sort((a, b) => sims[b] - sims[a]).slice(0, k);
@@ -285,6 +416,59 @@ export async function createHandlers(dataDir, log = () => {}) {
         await dbSoftDeleteMemory(db, id, agent);
         memories.delete(id);
         return { deleted: id };
+      }
+
+      case 'list_trash': {
+        const rows = db.prepare(
+          `SELECT id, text, tags, type, project_id, created_at, deleted_at, deleted_by
+           FROM memories WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`,
+        ).all();
+        return rows.map(r => ({
+          id: r.id,
+          text: r.text.slice(0, 120),
+          tags: r.tags ? r.tags.split(',').filter(Boolean) : [],
+          type: r.type,
+          projectId: r.project_id ?? null,
+          createdAt: new Date(Number(r.created_at)).toISOString(),
+          deletedAt: new Date(Number(r.deleted_at)).toISOString(),
+          deletedBy: r.deleted_by ?? null,
+        }));
+      }
+
+      case 'list_snapshots': {
+        return listSnapshots(snapshotsDir);
+      }
+
+      case 'create_snapshot': {
+        const label = String(args.label ?? 'manual').replace(/[^a-z0-9-]/gi, '-').slice(0, 40);
+        return createSnapshot(dbPath, snapshotsDir, label);
+      }
+
+      case 'delete_snapshot': {
+        const id = String(args.id ?? '').trim();
+        await unlink(join(snapshotsDir, `${id}.sqlite`)).catch(() => {});
+        await unlink(join(snapshotsDir, `${id}.json`)).catch(() => {});
+        return { deleted: id };
+      }
+
+      case 'get_snapshot_path': {
+        const id = String(args.id ?? '').trim();
+        return { path: join(snapshotsDir, `${id}.sqlite`) };
+      }
+
+      case 'restore_memory': {
+        const id = String(args.id ?? '').trim();
+        db.prepare(`UPDATE memories SET deleted_at = NULL, deleted_by = NULL, deleted_reason = NULL WHERE id = ?`).run(id);
+        const row = db.prepare(`SELECT * FROM memories WHERE id = ?`).get(id);
+        if (row) {
+          memories.set(row.id, {
+            id: row.id, text: row.text,
+            tags: row.tags ? row.tags.split(',').filter(Boolean) : [],
+            projectId: row.project_id ?? null,
+            createdAt: Number(row.created_at),
+          });
+        }
+        return { restored: id };
       }
 
       case 'update_memory': {

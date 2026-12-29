@@ -18,6 +18,15 @@ import {
 import { create, insertMultiple, search } from '@orama/orama';
 import { rrf } from './rrf';
 import { DEMO_PROJECT_ID, isDemoLoaded, loadDemoProject } from './demoData';
+import {
+  isDaemonActive, onDaemonStatus,
+  daemonStoreMemory, daemonSearchMemory, daemonListMemories,
+  daemonDeleteMemory, daemonUpdateMemory, daemonGetMemoryHistory,
+  daemonRelateMemories, daemonGetRelatedMemories, daemonGetMemorySummary,
+  daemonGetProjectContext, daemonListProjects, daemonCompletePlanItem,
+  daemonListTrash, daemonRestoreMemory,
+  daemonListSnapshots, daemonCreateSnapshot, daemonDeleteSnapshot, daemonSnapshotDownloadUrl,
+} from './daemonStore';
 
 // ── types ────────────────────────────────────────────────────────────────────
 interface StoredChunk extends Chunk {
@@ -53,6 +62,7 @@ interface MemoryEntry {
 // ── state ────────────────────────────────────────────────────────────────────
 const pdfs: Map<string, PdfEntry> = new Map();
 const memories: Map<string, MemoryEntry> = new Map();
+let daemonMode = false;
 const PROJECT_PREF       = 'pagehound:project';
 const SNAPSHOT_DATE_KEY  = 'pagehound:last-snapshot-date';
 let activeProjectId: string | null = (() => {
@@ -661,9 +671,11 @@ async function buildClaudeMdBlock(projectId: string): Promise<string> {
 }
 
 async function retrieveMemories(query: string, k: number): Promise<MemoryEntry[]> {
+  if (daemonMode) {
+    const hits = await daemonSearchMemory(query, k);
+    return hits.map(h => ({ id: h.id, text: h.text, vector: [], tags: h.tags, createdAt: Date.now() }));
+  }
   const [queryEmb] = await embedTexts([query]);
-  // When a project is active: include that project's memories + global ones (no project_id).
-  // When no project is active: include everything.
   const all = [...memories.values()].filter(m =>
     !activeProjectId || m.projectId === activeProjectId || !m.projectId,
   );
@@ -695,10 +707,16 @@ const mcp = createMcpBridge(
       };
     },
     async storeMemory(text, tags, agent, type) {
+      const projectId    = activeProjectId ?? undefined;
+      const resolvedType = type ?? 'fact';
+      if (daemonMode) {
+        const result = await daemonStoreMemory(text, tags, resolvedType, projectId ?? null);
+        memories.set(result.id, { id: result.id, text, vector: [], tags, createdAt: Date.now(), projectId });
+        setHint('Memory saved.');
+        return result;
+      }
       const [vector] = await embedTexts([text]);
       const id = crypto.randomUUID();
-      const projectId = activeProjectId ?? undefined;
-      const resolvedType = type ?? 'fact';
       const entry: MemoryEntry = { id, text, vector, tags, createdAt: Date.now(), projectId };
       await dbSaveMemory(id, text, vector, tags, { agent, projectId, type: resolvedType });
       memories.set(id, entry);
@@ -724,7 +742,8 @@ const mcp = createMcpBridge(
       const hits = await retrieveMemories(query, k);
       return hits.map((m, i) => ({ rank: i + 1, id: m.id, text: m.text, tags: m.tags }));
     },
-    listMemories() {
+    async listMemories() {
+      if (daemonMode) return daemonListMemories();
       return [...memories.values()]
         .filter(m => !activeProjectId || m.projectId === activeProjectId || !m.projectId)
         .map(m => ({
@@ -736,6 +755,11 @@ const mcp = createMcpBridge(
         }));
     },
     async deleteMemory(id, agent) {
+      if (daemonMode) {
+        const result = await daemonDeleteMemory(id);
+        memories.delete(id);
+        return result;
+      }
       const type = await dbGetMemoryType(id);
       const PROTECTED: string[] = ['lesson', 'architectural_decision'];
       if (type && PROTECTED.includes(type)) {
@@ -751,6 +775,7 @@ const mcp = createMcpBridge(
       return { deleted: id };
     },
     async getMemoryHistory(id) {
+      if (daemonMode) return daemonGetMemoryHistory(id);
       const history = await dbGetMemoryHistory(id);
       if (!history.length) throw new Error(`Memory "${id}" not found.`);
       return history.map((v, i) => ({
@@ -764,6 +789,13 @@ const mcp = createMcpBridge(
       }));
     },
     async updateMemory(oldId, text, tags, agent, type) {
+      if (daemonMode) {
+        const result = await daemonUpdateMemory(oldId, text, tags, type);
+        memories.delete(oldId);
+        memories.set(result.newId, { id: result.newId, text, vector: [], tags, createdAt: Date.now() });
+        setHint('Memory updated.');
+        return result;
+      }
       const memType = await dbGetMemoryType(oldId);
       if (memType === 'lesson') {
         throw new Error(
@@ -782,10 +814,12 @@ const mcp = createMcpBridge(
       return { oldId, newId, text, tags, type: type ?? 'fact' };
     },
     async relateMemories(fromId, toId, relationType, agent) {
+      if (daemonMode) return daemonRelateMemories(fromId, toId, relationType);
       await dbRelateMemories(fromId, toId, relationType as RelationType, agent);
       return { from: fromId, to: toId, relation: relationType };
     },
     async getRelatedMemories(id) {
+      if (daemonMode) return daemonGetRelatedMemories(id);
       const related = await dbGetRelatedMemories(id);
       return related.map(r => ({
         id:           r.id,
@@ -820,15 +854,24 @@ const mcp = createMcpBridge(
       return { active: id, claudeMdBlock };
     },
     async getMemorySummary() {
-      return dbGetMemorySummary();
+      return daemonMode ? daemonGetMemorySummary() : dbGetMemorySummary();
     },
     async getProjectContext(projectId, type) {
-      return dbGetProjectContext(projectId, type);
+      return daemonMode ? daemonGetProjectContext(projectId, type) : dbGetProjectContext(projectId, type);
     },
     async updateCurrentWork(projectId, text, agent) {
+      if (daemonMode) {
+        const result = await daemonStoreMemory(text, [], 'current', projectId);
+        for (const [k, m] of memories) {
+          if (m.projectId === projectId && (m as MemoryEntry & { type?: string }).type === 'current') memories.delete(k);
+        }
+        memories.set(result.id, { id: result.id, text, vector: [], tags: [], createdAt: Date.now(), projectId });
+        setHint('Current work updated.');
+        const claudeMdBlock = await buildClaudeMdBlock(projectId);
+        return { id: result.id, projectId, text, claudeMdBlock };
+      }
       const [vector] = await embedTexts([text]);
       const id = crypto.randomUUID();
-      // retire old current entry from in-memory map
       for (const [k, m] of memories) {
         if (m.projectId === projectId && (m as MemoryEntry & { type?: string }).type === 'current') {
           memories.delete(k);
@@ -841,6 +884,12 @@ const mcp = createMcpBridge(
       return { id, projectId, text, claudeMdBlock };
     },
     async addPlanItem(projectId, text, agent) {
+      if (daemonMode) {
+        const result = await daemonStoreMemory(text, [], 'plan', projectId);
+        memories.set(result.id, { id: result.id, text, vector: [], tags: [], createdAt: Date.now(), projectId });
+        setHint('Plan item added.');
+        return { id: result.id, projectId, text };
+      }
       const [vector] = await embedTexts([text]);
       const id = crypto.randomUUID();
       await dbSaveMemory(id, text, vector, [], { agent, projectId, type: 'plan' });
@@ -849,6 +898,7 @@ const mcp = createMcpBridge(
       return { id, projectId, text };
     },
     async completePlanItem(id) {
+      if (daemonMode) return daemonCompletePlanItem(id);
       await dbCompletePlanItem(id);
       return { id, completed: true };
     },
@@ -1050,11 +1100,34 @@ function renderDocsTab() {
   }
 }
 
+async function refreshMemoriesFromDaemon() {
+  if (!daemonMode) return;
+  const mems = await daemonListMemories();
+  memories.clear();
+  for (const m of mems) {
+    memories.set(m.id, {
+      id: m.id, text: m.text, vector: [], tags: m.tags,
+      createdAt: new Date(m.createdAt).getTime(), projectId: m.projectId,
+    });
+  }
+}
+
 async function renderMemoriesTab() {
   drawerBody.innerHTML = '';
 
+  if (daemonMode) {
+    await refreshMemoriesFromDaemon();
+    const chip = document.createElement('div');
+    chip.className = 'daemon-chip';
+    chip.textContent = '⬡ Unified — connected to local daemon';
+    chip.title = 'All Claude sessions share this memory store via the PageHound desktop app.';
+    drawerBody.appendChild(chip);
+  }
+
   // project filter selector
-  const projects = await dbListProjectsWithCounts();
+  const projects = daemonMode
+    ? (await daemonListProjects()).map(p => ({ id: p.id, name: p.name, createdAt: 0, memoryCount: p.memoryCount }))
+    : await dbListProjectsWithCounts();
   if (projects.length > 0) {
     const sel = document.createElement('select');
     sel.className = 'drawer-project-select';
@@ -1099,15 +1172,18 @@ async function renderMemoriesTab() {
     item.className = 'drawer-item';
     const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
     const date = new Date(mem.createdAt).toLocaleDateString();
+    const projectBadge = (!activeProjectId && mem.projectId)
+      ? ` · <span class="memory-project-badge">${mem.projectId}</span>` : '';
     item.innerHTML = `
       <div class="drawer-item-info">
         <div class="drawer-item-name">${preview}</div>
-        <div class="drawer-item-meta">${date}${mem.tags.length ? ' · ' + mem.tags.join(', ') : ''}</div>
+        <div class="drawer-item-meta">${date}${mem.tags.length ? ' · ' + mem.tags.join(', ') : ''}${projectBadge}</div>
       </div>
       <button class="drawer-item-delete" title="Delete">✕</button>
     `;
     item.querySelector('.drawer-item-delete')!.addEventListener('click', async () => {
-      await dbSoftDeleteMemory(id, 'user');
+      if (daemonMode) await daemonDeleteMemory(id);
+      else await dbSoftDeleteMemory(id, 'user');
       memories.delete(id);
       refreshDrawer();
     });
@@ -1117,17 +1193,32 @@ async function renderMemoriesTab() {
 
 async function renderTrashTab() {
   drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
-  const deleted = await dbGetDeletedMemories();
+
+  type TrashEntry = { id: string; text: string; tags: string[]; deletedAt: number | string; deletedBy?: string | null };
+  let deleted: TrashEntry[] = [];
+  if (daemonMode) {
+    const rows = await daemonListTrash();
+    deleted = rows.map(r => ({ ...r, deletedAt: new Date(r.deletedAt).getTime() }));
+  } else {
+    deleted = await dbGetDeletedMemories();
+  }
+
   if (deleted.length === 0) {
-    drawerBody.innerHTML = '<p class="drawer-empty">Trash is empty.</p>';
+    drawerBody.innerHTML = '<p class="drawer-empty">Trash is empty.<br><small style="color:var(--text-muted)">Deleted memories are kept for 30 days.</small></p>';
     return;
   }
   drawerBody.innerHTML = '';
+
+  const note = document.createElement('p');
+  note.className = 'drawer-trash-note';
+  note.textContent = 'Deleted memories are kept for 30 days, then permanently removed.';
+  drawerBody.appendChild(note);
+
   for (const mem of deleted) {
     const item = document.createElement('div');
     item.className = 'drawer-item';
     const preview = mem.text.length > 90 ? mem.text.slice(0, 90) + '…' : mem.text;
-    const deletedDate = new Date(mem.deletedAt).toLocaleDateString();
+    const deletedDate = new Date(Number(mem.deletedAt)).toLocaleDateString();
     const by = mem.deletedBy ? ` by ${mem.deletedBy}` : '';
     item.innerHTML = `
       <div class="drawer-item-info">
@@ -1137,9 +1228,14 @@ async function renderTrashTab() {
       <button class="drawer-item-restore" title="Restore">Restore</button>
     `;
     item.querySelector('.drawer-item-restore')!.addEventListener('click', async () => {
-      await dbRestoreDeletedMemory(mem.id);
-      const restored = (await dbLoadAllMemories()).find(m => m.id === mem.id);
-      if (restored) memories.set(restored.id, restored);
+      if (daemonMode) {
+        await daemonRestoreMemory(mem.id);
+        await refreshMemoriesFromDaemon();
+      } else {
+        await dbRestoreDeletedMemory(mem.id);
+        const restored = (await dbLoadAllMemories()).find(m => m.id === mem.id);
+        if (restored) memories.set(restored.id, restored);
+      }
       refreshDrawer();
     });
     drawerBody.appendChild(item);
@@ -1168,33 +1264,65 @@ function snapSection(title: string): HTMLElement {
 
 async function renderSnapshotsTab() {
   drawerBody.innerHTML = '<p class="drawer-empty">Loading…</p>';
-  const list = await dbListSnapshots();
+
+  type SnapEntry = { id?: string; fname?: string; label: string; savedAt: number; memoryCount: number; size?: number };
+  let list: SnapEntry[] = [];
+  if (daemonMode) {
+    list = await daemonListSnapshots();
+  } else {
+    list = await dbListSnapshots();
+  }
+
   if (list.length === 0) {
-    drawerBody.innerHTML = '<p class="drawer-empty">No snapshots yet.<br>They are created automatically before deletes and once daily (when memories exist).</p>';
+    drawerBody.innerHTML = '<p class="drawer-empty">No snapshots yet.<br>Created automatically once daily and before bulk operations.</p>';
+    if (daemonMode) {
+      const btn = document.createElement('button');
+      btn.className = 'demo-btn';
+      btn.textContent = 'Take snapshot now';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true; btn.textContent = 'Saving…';
+        await daemonCreateSnapshot('manual');
+        refreshDrawer();
+      });
+      drawerBody.appendChild(btn);
+    }
     return;
   }
   drawerBody.innerHTML = '';
 
-  const todayStr     = new Date().toDateString();
-  const yesterdayStr = new Date(Date.now() - 86_400_000).toDateString();
-
-  const groups = { today: [] as typeof list, yesterday: [] as typeof list, older: [] as typeof list };
-  for (const s of list) {
-    const d = new Date(s.savedAt).toDateString();
-    if (d === todayStr)        groups.today.push(s);
-    else if (d === yesterdayStr) groups.yesterday.push(s);
-    else                       groups.older.push(s);
+  if (daemonMode) {
+    const btn = document.createElement('button');
+    btn.className = 'demo-btn';
+    btn.style.marginBottom = '8px';
+    btn.textContent = 'Take snapshot now';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Saving…';
+      await daemonCreateSnapshot('manual');
+      refreshDrawer();
+    });
+    drawerBody.appendChild(btn);
   }
 
-  const renderGroup = (title: string, items: typeof list) => {
+  const todayStr     = new Date().toDateString();
+  const yesterdayStr = new Date(Date.now() - 86_400_000).toDateString();
+  const groups = { today: [] as SnapEntry[], yesterday: [] as SnapEntry[], older: [] as SnapEntry[] };
+  for (const s of list) {
+    const d = new Date(s.savedAt).toDateString();
+    if (d === todayStr)          groups.today.push(s);
+    else if (d === yesterdayStr) groups.yesterday.push(s);
+    else                         groups.older.push(s);
+  }
+
+  const renderGroup = (title: string, items: SnapEntry[]) => {
     if (!items.length) return;
     drawerBody.appendChild(snapSection(title));
     for (const snap of items) {
-      const isAuto    = snap.label === 'daily';
+      const isAuto    = snap.label === 'startup' || snap.label === 'daily';
       const badgeCls  = isAuto ? 'snap-badge-auto' : snap.label.startsWith('before') ? 'snap-badge-trigger' : 'snap-badge-manual';
       const badgeText = isAuto ? 'auto' : snap.label.startsWith('before') ? 'triggered' : 'manual';
       const labelStr  = snap.label.replace(/-/g, ' ');
       const countStr  = snap.memoryCount > 0 ? `${snap.memoryCount} memor${snap.memoryCount === 1 ? 'y' : 'ies'}` : 'empty';
+      const sizeStr   = snap.size ? ` · ${(snap.size / 1024).toFixed(0)} KB` : '';
 
       const item = document.createElement('div');
       item.className = 'drawer-item';
@@ -1204,18 +1332,26 @@ async function renderSnapshotsTab() {
             ${labelStr}
             <span class="snap-badge ${badgeCls}">${badgeText}</span>
           </div>
-          <div class="drawer-item-meta">${relativeTime(snap.savedAt)} · ${countStr}</div>
+          <div class="drawer-item-meta">${relativeTime(snap.savedAt)} · ${countStr}${sizeStr}</div>
         </div>
         <div class="drawer-item-actions">
-          <button class="snap-download" title="Download as JSON">↓</button>
+          <button class="snap-download" title="Download">↓</button>
           <button class="drawer-item-delete snap-delete" title="Delete snapshot">✕</button>
         </div>
       `;
-      item.querySelector('.snap-download')!.addEventListener('click', () =>
-        dbDownloadSnapshot(snap.fname).catch(err => console.error('Download failed:', err)),
-      );
+      item.querySelector('.snap-download')!.addEventListener('click', () => {
+        if (daemonMode && snap.id) {
+          const a = document.createElement('a');
+          a.href = daemonSnapshotDownloadUrl(snap.id);
+          a.download = `${snap.id}.sqlite`;
+          a.click();
+        } else if (snap.fname) {
+          dbDownloadSnapshot(snap.fname).catch(err => console.error('Download failed:', err));
+        }
+      });
       item.querySelector('.snap-delete')!.addEventListener('click', async () => {
-        await dbDeleteSnapshot(snap.fname);
+        if (daemonMode && snap.id) await daemonDeleteSnapshot(snap.id);
+        else if (snap.fname)       await dbDeleteSnapshot(snap.fname);
         refreshDrawer();
       });
       drawerBody.appendChild(item);
@@ -1716,12 +1852,26 @@ Promise.all([
       return Promise.all(records.map(restorePdf));
     })
     .then(() => { if (pdfs.size > 0) setHint(''); }),
-  dbLoadAllMemories()
-    .then(mems => { for (const m of mems) memories.set(m.id, m); }),
+  isDaemonActive().then(async active => {
+    daemonMode = active;
+    if (active) {
+      onDaemonStatus(ok => { daemonMode = ok; });
+      const mems = await daemonListMemories();
+      for (const m of mems) {
+        memories.set(m.id, {
+          id: m.id, text: m.text, vector: [], tags: m.tags,
+          createdAt: new Date(m.createdAt).getTime(), projectId: m.projectId,
+        });
+      }
+    } else {
+      onDaemonStatus(ok => { daemonMode = ok; });
+      const mems = await dbLoadAllMemories();
+      for (const m of mems) memories.set(m.id, m);
+    }
+  }),
 ]).then(async () => {
-  // Run after memories are loaded so we know there's something worth snapshotting
-  if (memories.size > 0) await maybeDailySnapshot();
-  dbPruneOldSnapshots().catch(() => { /* non-critical */ });
+  if (!daemonMode && memories.size > 0) await maybeDailySnapshot();
+  if (!daemonMode) dbPruneOldSnapshots().catch(() => { /* non-critical */ });
 }).catch(err => console.warn('Storage restore failed:', err));
 
 // ── dev/test seed helpers ─────────────────────────────────────────────────────
